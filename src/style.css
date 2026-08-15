@@ -1,0 +1,220 @@
+/*
+ * Dark is the base palette; `[data-theme='light']` overrides only the tokens
+ * that differ. A pre-paint script in index.html stamps the resolved theme on
+ * <html>, so there is no flash on load.
+ */
+:root {
+  --radius: 10px;
+  /* Prefer an actual coding typeface over ui-monospace (the system UI mono,
+     SF Mono on macOS), which reads softer than a code font at display sizes. */
+  --mono: 'JetBrains Mono', 'Fira Code', 'Source Code Pro', 'IBM Plex Mono', 'Roboto Mono',
+    'Cascadia Mono', Menlo, Monaco, Consolas, ui-monospace, SFMono-Regular, monospace;
+
+  color-scheme: dark;
+
+  --bg: #0f1115;
+  --bg-panel: #171a21;
+  --bg-inset: #10131a;
+  --bg-float: #1e232e;
+
+  --border: #262b36;
+  --border-strong: #39404f;
+  --surface-hover: #1c202a;
+
+  --text: #e6e9ef;
+  --text-dim: #98a1b3;
+  --text-faint: #6b7385;
+
+  --accent: #4da3ff;
+  --accent-bg: #1f4e80;
+  --accent-bg-hover: #27608f;
+  --accent-fg: #eaf4ff;
+
+  --green: #3ddc84;
+  --green-fg: #0d1a12;
+  --amber: #ffb454;
+  --amber-border: #6b5326;
+  --red: #ff6b6b;
+
+  /* Instrument colours for the readings and chart series. Kept separate from
+     --amber etc., which carry small warning text and need higher contrast. */
+  --reading-v: #4da3ff;
+  --reading-i: #ffb454;
+  --reading-p: #b48cff;
+
+  --danger-border: #6b2b2b;
+  --danger-fg: #ffc9c9;
+
+  --tint-accent: rgb(77 163 255 / 0.07);
+  --tint-green: rgb(61 220 132 / 0.14);
+  --tint-red: rgb(255 107 107 / 0.16);
+  --tint-red-strong: rgb(255 107 107 / 0.26);
+  --tint-amber: rgb(255 180 84 / 0.08);
+
+  /* Chart grid, read from JS so the canvas follows the theme. */
+  --grid: #242935;
+  --grid-strong: #39404f;
+
+  /* Rocker switch: bezel, raised key face, and the depressed side. */
+  --switch-bezel: #1d212a;
+  --switch-raised: #333a47;
+  --switch-raised-hi: #434b5b;
+  --switch-sunken: #11151c;
+
+  --shadow: 0 10px 26px rgb(0 0 0 / 0.45);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg: #eef1f6;
+  --bg-panel: #ffffff;
+  --bg-inset: #f5f7fb;
+  --bg-float: #ffffff;
+
+  --border: #e1e6ef;
+  --border-strong: #c3cad8;
+  --surface-hover: #eef2f8;
+
+  --text: #12161f;
+  --text-dim: #4d5769;
+  --text-faint: #78839a;
+
+  --accent: #0b63c5;
+  --accent-bg: #dbeafe;
+  --accent-bg-hover: #c3dcfb;
+  --accent-fg: #0a4a95;
+
+  --green: #0f8a4a;
+  --green-fg: #ffffff;
+  --amber: #9c5a00;
+  --amber-border: #e0b070;
+  --red: #c53030;
+
+  /* Saturated rather than darkened: these only carry large display numerals
+     and chart lines, where AA needs 3:1 instead of 4.5:1. */
+  --reading-v: #0f62d0;
+  --reading-i: #d9730d;
+  --reading-p: #7048c8;
+
+  --danger-border: #e0a5a5;
+  --danger-fg: #a52a2a;
+
+  --tint-accent: rgb(11 99 197 / 0.07);
+  --tint-green: rgb(15 138 74 / 0.12);
+  --tint-red: rgb(197 48 48 / 0.1);
+  --tint-red-strong: rgb(197 48 48 / 0.18);
+  --tint-amber: rgb(163 92 0 / 0.08);
+
+  --grid: #e6eaf1;
+  --grid-strong: #c3cad8;
+
+  --switch-bezel: #c9d1de;
+  --switch-raised: #eef1f6;
+  --switch-raised-hi: #ffffff;
+  --switch-sunken: #aab4c4;
+
+  --shadow: 0 10px 26px rgb(15 23 42 / 0.14);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 7px 14px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, opacity 0.12s;
+}
+
+button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+button.primary {
+  background: var(--accent-bg);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--accent-bg-hover);
+}
+
+button.danger {
+  border-color: var(--danger-border);
+  color: var(--danger-fg);
+}
+
+input[type='number'],
+input[type='text'],
+select {
+  font: inherit;
+  font-family: var(--mono);
+  color: var(--text);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 7px 10px;
+  width: 100%;
+}
+
+input:focus,
+select:focus,
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  text-align: right;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+th {
+  color: var(--text-dim);
+  font-weight: 500;
+  font-family: inherit;
+  font-size: 12px;
+}
+
+th:first-child,
+td:first-child {
+  text-align: left;
+}

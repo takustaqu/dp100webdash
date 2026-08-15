@@ -1,0 +1,32 @@
+{
+  "name": "dp100-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Web console for the Alientek DP100 digital power supply (WebHID)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/takustaqu/dp100webdash.git"
+  },
+  "homepage": "https://takustaqu.github.io/dp100webdash/",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "esbuild test/protocol.test.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/protocol.test.mjs && node node_modules/.cache/protocol.test.mjs"
+  },
+  "dependencies": {
+    "vue": "^3.5.41"
+  },
+  "devDependencies": {
+    "@types/node": "^26.2.0",
+    "@types/w3c-web-hid": "^1.0.7",
+    "@vitejs/plugin-vue": "^6.0.8",
+    "esbuild": "^0.28.2",
+    "typescript": "~5.9",
+    "vite": "^8.2.1",
+    "vue-tsc": "^3.3.10"
+  }
+}
