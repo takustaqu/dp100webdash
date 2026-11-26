@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import UiIcon from './UiIcon.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { useDp100 } from '../composables/useDp100'
+import { currentWarning, setCurrentWarning, warningStorageFailed } from '../composables/webPresets'
 import { Limits } from '../dp100/protocol'
 import { useI18n, type MessageKey } from '../i18n'
 import { settingsFromFields, type FieldKey } from './outputFields'
@@ -20,9 +22,37 @@ const {
 } = useDp100()
 const { t } = useI18n()
 
+const setpointControls = [
+  { key: 'voSet', help: 'voltage', label: 'output.voltage', unit: 'V', max: Limits.voltageMax / 1000 },
+  { key: 'ioSet', help: 'current', label: 'output.current', unit: 'A', max: Limits.currentMax / 1000 },
+] as const
+
 const fields = reactive<Record<FieldKey, number | string>>({ voSet: '', ioSet: '', ovpSet: '', ocpSet: '' })
 const edited = reactive(new Set<FieldKey>())
 const patch = computed(() => settingsFromFields(fields, edited))
+
+const warningEnabled = ref(currentWarning.value.enabled)
+const warningAmps = ref<number | string>('')
+const warningEdited = ref(false)
+const warningValid = computed(() => !warningEnabled.value || (
+  typeof warningAmps.value === 'number' && warningAmps.value >= 0.001 &&
+  warningAmps.value <= Limits.currentMax / 1000 && Math.abs(warningAmps.value * 1000 - Math.round(warningAmps.value * 1000)) < 1e-8
+))
+
+function syncWarning(): void {
+  warningEdited.value = false
+  warningEnabled.value = currentWarning.value.enabled
+  warningAmps.value = currentWarning.value.threshold !== null ? currentWarning.value.threshold / 1000 : ''
+}
+
+function toggleWarning(): void {
+  warningEdited.value = true
+  if (warningEnabled.value && warningAmps.value === '') {
+    warningAmps.value = Math.max(1, Math.round(Number(fields.ioSet) * 900)) / 1000
+  }
+}
+
+watch(currentWarning, syncWarning, { immediate: true })
 
 function syncFields(): void {
   const set = basicSet.value
@@ -40,7 +70,7 @@ watch(lastPresetRecallAt, () => {
 })
 
 watch(connected, (isConnected) => {
-  if (!isConnected) edited.clear()
+  if (!isConnected) revert()
 })
 
 /** Highest output the present input voltage can support. */
@@ -60,13 +90,31 @@ const warnings = computed(() => {
   return list
 })
 
+function stepByOne(event: KeyboardEvent, key: FieldKey): void {
+  if (!event.shiftKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
+  const input = event.currentTarget as HTMLInputElement
+  event.preventDefault()
+  const base = Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : 0
+  const delta = event.key === 'ArrowUp' ? 1000 : -1000
+  const next = Math.min(Number(input.max), Math.max(0, (Math.round(base * 1000) + delta) / 1000))
+  fields[key] = next
+  edited.add(key)
+}
+
 async function apply(): Promise<void> {
-  if (!patch.value) return
-  if (await applySettings(patch.value)) revert()
+  if (!patch.value || !warningValid.value) return
+  if ((edited.size || !warningEdited.value) && !(await applySettings(patch.value))) return
+  if (warningEdited.value) {
+    const ma = Math.round(Number(warningAmps.value) * 1000)
+    setCurrentWarning({ enabled: warningEnabled.value,
+      threshold: ma >= 1 && ma <= Limits.currentMax ? ma : currentWarning.value.threshold })
+  }
+  revert()
 }
 
 function revert(): void {
   edited.clear()
+  syncWarning()
   syncFields()
 }
 
@@ -106,56 +154,34 @@ watch(activeHelp, (key) => {
 </script>
 
 <template>
-  <PanelCard :title="t('output.title')">
+  <PanelCard icon="controls" :title="t('output.title')">
     <template #actions>
-      <button :disabled="!connected || busy || !edited.size" @click="revert">
+      <button :disabled="!connected || busy || (!edited.size && !warningEdited)" @click="revert"><UiIcon name="undo" />
         {{ t('output.revert') }}
       </button>
-      <button class="primary" :disabled="!connected || busy || !patch" @click="apply">
+      <button class="primary" :disabled="!connected || busy || !patch || !warningValid" @click="apply"><UiIcon name="check" />
         {{ t('output.apply') }}
       </button>
     </template>
 
     <div class="fields">
-      <div class="grid">
-        <label
-          :ref="(el) => setFieldRef('voltage', el)"
-          @mouseenter="hovered = 'voltage'"
-          @mouseleave="hovered = null"
-          @focusin="focused = 'voltage'"
-          @focusout="focused = null"
-        >
-          <span>{{ t('output.voltage') }} <small>V</small></span>
-          <input
-            v-model.number="fields.voSet"
-            type="number"
-            step="0.001"
-            min="0"
-            :max="Limits.voltageMax / 1000"
-            :disabled="!connected || busy"
-            :aria-describedby="activeHelp === 'voltage' ? 'field-help' : undefined"
-            @input="edited.add('voSet')"
-          />
-        </label>
-        <label
-          :ref="(el) => setFieldRef('current', el)"
-          @mouseenter="hovered = 'current'"
-          @mouseleave="hovered = null"
-          @focusin="focused = 'current'"
-          @focusout="focused = null"
-        >
-          <span>{{ t('output.current') }} <small>A</small></span>
-          <input
-            v-model.number="fields.ioSet"
-            type="number"
-            step="0.001"
-            min="0"
-            :max="Limits.currentMax / 1000"
-            :disabled="!connected || busy"
-            :aria-describedby="activeHelp === 'current' ? 'field-help' : undefined"
-            @input="edited.add('ioSet')"
-          />
-        </label>
+      <div class="setpoints">
+        <div v-for="control in setpointControls" :key="control.key" class="setpoint"
+          :ref="el => setFieldRef(control.help, el)">
+          <label @mouseenter="hovered = control.help" @mouseleave="hovered = null"
+            @focusin="focused = control.help" @focusout="focused = null">
+            <span :id="control.key + '-label'">{{ t(control.label) }} <small>{{ control.unit }}</small></span>
+            <input v-model.number="fields[control.key]" type="number" min="0" step="0.001"
+              :max="control.max" :disabled="!connected || busy"
+              :aria-describedby="activeHelp === control.help ? 'field-help' : undefined"
+              @keydown="stepByOne($event, control.key)" @input="edited.add(control.key)" />
+          </label>
+          <input v-model.number="fields[control.key]" type="range" min="0" step="0.001"
+            :max="control.max" :aria-labelledby="control.key + '-label'" :disabled="!connected || busy"
+            @keydown="stepByOne($event, control.key)" @input="edited.add(control.key)" />
+        </div>
+      </div>
+      <div class="protections">
         <label
           :ref="(el) => setFieldRef('ovp', el)"
           @mouseenter="hovered = 'ovp'"
@@ -166,6 +192,7 @@ watch(activeHelp, (key) => {
           <span>{{ t('output.ovp') }} <small>V</small></span>
           <input
             v-model.number="fields.ovpSet"
+            @keydown="stepByOne($event, 'ovpSet')"
             type="number"
             step="0.001"
             min="0"
@@ -185,6 +212,7 @@ watch(activeHelp, (key) => {
           <span>{{ t('output.ocp') }} <small>A</small></span>
           <input
             v-model.number="fields.ocpSet"
+            @keydown="stepByOne($event, 'ocpSet')"
             type="number"
             step="0.001"
             min="0"
@@ -194,6 +222,15 @@ watch(activeHelp, (key) => {
             @input="edited.add('ocpSet')"
           />
         </label>
+        <div class="warning-setting">
+          <label class="warning-toggle">
+            <input v-model="warningEnabled" type="checkbox" :disabled="!connected || busy" @change="toggleWarning" />
+            {{ t('warning.title') }} <small>A</small>
+          </label>
+          <input v-model.number="warningAmps" type="number" min="0.001" :max="Limits.currentMax / 1000" step="0.001"
+            :aria-label="t('warning.threshold')" :aria-invalid="!warningValid"
+            :disabled="!connected || busy || !warningEnabled" @input="warningEdited = true" />
+        </div>
       </div>
 
       <Transition name="balloon">
@@ -212,8 +249,11 @@ watch(activeHelp, (key) => {
       </Transition>
     </div>
 
+    <p v-if="!warningValid" class="warning">{{ t('warning.invalid') }}</p>
+    <p v-if="warningStorageFailed" class="warning">{{ t('warning.storage') }}</p>
+
     <p v-for="warning in warnings" :key="warning" class="warning">⚠ {{ warning }}</p>
-    <p v-if="edited.size" class="note">{{ t('output.pending') }}</p>
+    <p v-if="edited.size || warningEdited" class="note">{{ t('output.pending') }}</p>
 
     <div v-if="outputStale" class="stale">
       <p>
@@ -225,51 +265,54 @@ watch(activeHelp, (key) => {
           })
         }}
       </p>
-      <button :disabled="!connected || busy" @click="reapplyOutput">
+      <button :disabled="!connected || busy" @click="reapplyOutput"><UiIcon name="refresh" />
         {{ t('output.reapply') }}
       </button>
     </div>
 
     <div class="power">
-      <button
-        class="switch"
-        :class="{ on: outputOn }"
-        role="switch"
-        :aria-checked="outputOn"
-        :aria-label="t('output.power')"
-        :title="outputOn ? t('output.stop') : t('output.start')"
-        :disabled="!connected || busy"
-        @click="setOutput(!outputOn)"
-      >
-        <span class="rocker" aria-hidden="true">
-          <span class="side" :class="{ pressed: !outputOn }">O</span>
-          <span class="side live" :class="{ pressed: outputOn }">I</span>
-        </span>
-        <em class="state">{{ outputOn ? 'ON' : 'OFF' }}</em>
+      <span class="power-state">{{ t('output.power') }}
+        <strong :class="{ live: outputOn }">{{ basicSet ? (outputOn ? 'ON' : 'OFF') : '—' }}</strong>
+      </span>
+      <button :class="{ danger: outputOn }" :disabled="!connected || !basicSet || busy" @click="setOutput(!outputOn)"><UiIcon name="power" />
+        {{ outputOn ? t('output.stop') : t('output.start') }}
       </button>
     </div>
   </PanelCard>
 </template>
 
 <style scoped>
-/* Position: the balloon overlays what follows instead of pushing it down.
-   Container: the field grid is four across or two-by-two — never a lopsided
-   3 + 1 — keyed on this card's own width, not the viewport's. */
-.fields {
-  position: relative;
-  container-type: inline-size;
-}
+.fields { position: relative; container-type: inline-size; }
 
-.grid {
+.setpoints, .protections {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
-@container (min-width: 560px) {
-  .grid {
-    grid-template-columns: repeat(4, 1fr);
-  }
+.setpoint input[type="range"] {
+  display: block;
+  margin: 8px 0 0;
+  height: 20px;
+}
+
+.setpoint:nth-child(2) input[type="range"] { accent-color: var(--reading-i); }
+
+.protections {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: end;
+}
+
+.warning-setting { display: grid; gap: 6px; }
+.warning-setting .warning-toggle { flex-direction: row; align-items: center; }
+.warning-toggle input { margin: 0; }
+
+@container (max-width: 360px) {
+  .protections { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .warning-setting { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; align-items: center; }
 }
 
 label {
@@ -383,86 +426,29 @@ label small {
   flex-wrap: wrap;
 }
 
-/* Styled as a panel-mounted rocker switch: the O / I markings and the
-   depressed side read as a power control rather than a generic button. */
-.switch {
-  display: flex;
-  width: 100%;
+.power {
+  justify-content: space-between;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+
+.power-state {
+  display: inline-flex;
   align-items: center;
-  gap: 16px;
-  padding: 8px 18px 8px 8px;
-  border-radius: var(--radius);
+  gap: 10px;
+  color: var(--text-dim);
 }
 
-.switch:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--surface-hover);
+.power-state strong {
+  padding: 2px 9px;
+  border-radius: 5px;
+  font-family: var(--mono);
+  color: var(--text);
+  background: var(--bg-inset);
 }
 
-/* Red while live: the output is energised, not merely "ok". */
-.switch.on {
-  border-color: var(--red);
+.power-state .live {
+  color: var(--red);
   background: var(--tint-red);
 }
-
-.switch.on:hover:not(:disabled) {
-  background: var(--tint-red-strong);
-  border-color: var(--red);
-}
-
-.rocker {
-  flex: none;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 5px;
-  width: 190px;
-  padding: 5px;
-  border-radius: 6px;
-  background: var(--switch-bezel);
-  box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.4);
-}
-
-.side {
-  height: 34px;
-  display: grid;
-  place-items: center;
-  border-radius: 4px;
-  font-family: var(--mono);
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--text-faint);
-  background: linear-gradient(180deg, var(--switch-raised-hi), var(--switch-raised));
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
-  transition: background 0.12s, box-shadow 0.12s, color 0.12s;
-}
-
-/* The depressed side is the state indicator, so keep its marking legible. */
-.side.pressed {
-  background: var(--switch-sunken);
-  box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.5);
-  color: var(--text);
-}
-
-/* Live: the I key lights up red like an illuminated panel switch. */
-.switch.on .side.live.pressed {
-  background: var(--red);
-  color: #fff;
-  box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.3), 0 0 16px var(--red);
-}
-
-/* Switch on the left, illuminated state on the right, like panel gear. */
-.state {
-  margin-left: auto;
-  font-style: normal;
-  font-family: var(--mono);
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: var(--text-faint);
-}
-
-.switch.on .state {
-  color: var(--red);
-}
-
 </style>

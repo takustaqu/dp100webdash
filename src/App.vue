@@ -74,7 +74,7 @@ function dismissHint(): void {
     </div>
 
     <footer>
-      <span>DP100 Web Console <code>v{{ version }}</code></span>
+      <span>ALIENTEK DP100 Web Console <code>v{{ version }}</code></span>
       <a :href="repoUrl" target="_blank" rel="noopener noreferrer">
         <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
           <path

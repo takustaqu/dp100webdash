@@ -1,11 +1,13 @@
 <script setup lang="ts">
-defineProps<{ title: string; hint?: string }>()
+import UiIcon, { type IconName } from './UiIcon.vue'
+
+defineProps<{ icon: IconName; title: string; hint?: string }>()
 </script>
 
 <template>
   <section class="card">
     <header>
-      <h2>{{ title }}</h2>
+      <h2><UiIcon :name="icon" />{{ title }}</h2>
       <span v-if="hint" class="hint">{{ hint }}</span>
       <div v-if="$slots.actions" class="actions"><slot name="actions" /></div>
     </header>
@@ -36,6 +38,9 @@ header {
 }
 
 h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   margin: 0;
   white-space: nowrap;
   font-size: 13px;

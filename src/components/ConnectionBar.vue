@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiIcon from './UiIcon.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useDp100 } from '../composables/useDp100'
 import { useTheme } from '../composables/useTheme'
@@ -79,7 +80,7 @@ onBeforeUnmount(() => {
           </span>
         </span>
       </span>
-      <strong>DP100 Web Console</strong>
+      <strong>ALIENTEK DP100 Web Console</strong>
     </div>
 
     <div class="identity">
@@ -146,7 +147,7 @@ onBeforeUnmount(() => {
 
           <h3>
             {{ t('system.title') }}
-            <button class="link" :disabled="!connected || busy" @click="refreshSystemInfo">
+            <button class="link" :disabled="!connected || busy" @click="refreshSystemInfo"><UiIcon name="refresh" />
               {{ t('system.reload') }}
             </button>
           </h3>

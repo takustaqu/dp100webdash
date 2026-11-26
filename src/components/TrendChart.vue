@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiIcon from './UiIcon.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useDp100, type Sample } from '../composables/useDp100'
 import { useTheme } from '../composables/useTheme'
@@ -9,7 +10,8 @@ const { trace, clearTrace } = useDp100()
 const { t, locale } = useI18n()
 const { theme } = useTheme()
 
-type SeriesKey = 'i' | 'p' | 'temp'
+type SeriesKey = Exclude<keyof Sample, 't'>
+type Unit = 'V' | 'A' | 'W' | '℃'
 
 const WINDOWS: Array<{ label: MessageKey; ms: number }> = [
   { label: 'trend.window.30s', ms: 30_000 },
@@ -19,18 +21,20 @@ const WINDOWS: Array<{ label: MessageKey; ms: number }> = [
   { label: 'trend.window.all', ms: 0 },
 ]
 
-const RIGHT_SERIES: Record<
-  SeriesKey,
-  { label: MessageKey; unit: string; token: string; pick: (s: Sample) => number }
-> = {
-  i: { label: 'trend.current', unit: 'A', token: '--reading-i', pick: (s) => s.i },
-  p: { label: 'trend.power', unit: 'W', token: '--reading-p', pick: (s) => s.p },
-  temp: { label: 'trend.temp', unit: '℃', token: '--green', pick: (s) => s.temp },
-}
-
+const series: { key: SeriesKey; label: MessageKey; unit: Unit; color: string }[] = [
+  { key: 'v', label: 'trend.voltage', unit: 'V', color: '--reading-v' },
+  { key: 'i', label: 'trend.current', unit: 'A', color: '--reading-i' },
+  { key: 'p', label: 'trend.power', unit: 'W', color: '--reading-p' },
+  { key: 'vin', label: 'readout.vin', unit: 'V', color: '--graph-input' },
+  { key: 'voMax', label: 'readout.voMax', unit: 'V', color: '--graph-limit' },
+  { key: 'dc5v', label: 'readout.dc5v', unit: 'V', color: '--graph-rail' },
+  { key: 'temp', label: 'readout.temp1', unit: '℃', color: '--green' },
+  { key: 'temp2', label: 'readout.temp2', unit: '℃', color: '--graph-temp2' },
+]
 const windowMs = ref(60_000)
-const rightKey = ref<SeriesKey>('i')
-const right = computed(() => RIGHT_SERIES[rightKey.value])
+const selected = ref<SeriesKey[]>(['v', 'i'])
+const visible = computed(() => series.filter(item => selected.value.includes(item.key)))
+const units = computed(() => [...new Set(visible.value.map(item => item.unit))])
 
 const canvas = ref<HTMLCanvasElement | null>(null)
 let frame = 0
@@ -59,15 +63,6 @@ function visibleSamples(): Sample[] {
   return start === 0 ? all : all.slice(start)
 }
 
-function maxOf(samples: Sample[], pick: (s: Sample) => number): number {
-  let max = 0
-  for (let i = 0; i < samples.length; i++) {
-    const v = pick(samples[i])
-    if (v > max) max = v
-  }
-  return max
-}
-
 function draw(): void {
   const el = canvas.value
   if (!el) return
@@ -85,15 +80,14 @@ function draw(): void {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, width, height)
 
-  const voltageColor = token('--reading-v')
-  const secondaryColor = token(right.value.token)
   const gridColor = token('--grid')
   const gridStrong = token('--grid-strong')
   const faintColor = token('--text-faint')
 
-  const padLeft = 52
-  const padRight = 52
-  const padTop = 12
+  const axisWidth = 48
+  const padLeft = Math.max(1, Math.ceil(units.value.length / 2)) * axisWidth
+  const padRight = Math.max(14, Math.floor(units.value.length / 2) * axisWidth)
+  const padTop = 25
   const padBottom = 24
   const plotW = width - padLeft - padRight
   const plotH = height - padTop - padBottom
@@ -110,36 +104,47 @@ function draw(): void {
         : tMax - 1000
   const span = Math.max(tMax - tMin, 1)
 
-  const secondary = right.value
-  const leftAxis = niceMax(maxOf(samples, (s) => s.v), 1)
-  const rightAxis = niceMax(maxOf(samples, secondary.pick), rightKey.value === 'i' ? 0.1 : 1)
-
-  const x = (t: number) => padLeft + ((t - tMin) / span) * plotW
-  const yLeft = (v: number) => padTop + plotH - (v / leftAxis.max) * plotH
-  const yRight = (v: number) => padTop + plotH - (v / rightAxis.max) * plotH
-
-  // Grid + axis labels
+  const x = (time: number) => padLeft + ((time - tMin) / span) * plotW
+  const axes = units.value.map((unit, index) => {
+    const members = visible.value.filter(item => item.unit === unit)
+    let low = 0
+    let high = 0
+    for (const sample of samples) {
+      for (const item of members) {
+        low = Math.min(low, sample[item.key])
+        high = Math.max(high, sample[item.key])
+      }
+    }
+    const min = low < 0 ? -niceMax(-low, 1).max : 0
+    const max = high > 0 || min === 0 ? niceMax(high, unit === 'A' ? 0.1 : 1).max : 0
+    const onLeft = index % 2 === 0
+    const offset = Math.floor(index / 2) * axisWidth + 7
+    const labelX = onLeft ? padLeft - offset : padLeft + plotW + offset
+    return { unit, members, min, max, onLeft, labelX }
+  })
   ctx.font = '11px ui-monospace, Menlo, monospace'
   ctx.textBaseline = 'middle'
   ctx.lineWidth = 1
-
-  const ticks = Math.max(2, Math.min(6, Math.round(leftAxis.max / leftAxis.step)))
-  for (let n = 0; n <= ticks; n++) {
-    const ratio = n / ticks
-    const y = padTop + plotH - ratio * plotH
-    ctx.strokeStyle = n === 0 ? gridStrong : gridColor
+  for (const axis of axes) {
+    ctx.fillStyle = token(axis.members[0].color)
+    ctx.textAlign = axis.onLeft ? 'right' : 'left'
+    ctx.fillText(axis.unit, axis.labelX, 8)
+  }
+  for (let tick = 0; tick <= 4; tick++) {
+    const ratio = tick / 4
+    const y = padTop + (1 - ratio) * plotH
+    ctx.strokeStyle = tick === 0 ? gridStrong : gridColor
     ctx.beginPath()
     ctx.moveTo(padLeft, y + 0.5)
     ctx.lineTo(padLeft + plotW, y + 0.5)
     ctx.stroke()
-
-    ctx.fillStyle = voltageColor
-    ctx.textAlign = 'right'
-    ctx.fillText((leftAxis.max * ratio).toFixed(leftAxis.max >= 10 ? 1 : 2), padLeft - 8, y)
-
-    ctx.fillStyle = secondaryColor
-    ctx.textAlign = 'left'
-    ctx.fillText((rightAxis.max * ratio).toFixed(rightAxis.max >= 10 ? 1 : 2), padLeft + plotW + 8, y)
+    for (const axis of axes) {
+      const range = axis.max - axis.min
+      const value = axis.min + range * ratio
+      ctx.fillStyle = token(axis.members[0].color)
+      ctx.textAlign = axis.onLeft ? 'right' : 'left'
+      ctx.fillText(value.toFixed(range >= 10 ? 1 : range >= 0.1 ? 2 : 3), axis.labelX, y)
+    }
   }
 
   // Time axis
@@ -151,10 +156,10 @@ function draw(): void {
     ctx.fillText(secondsAgo === 0 ? t('trend.now') : `-${secondsAgo}s`, x(time), height - padBottom / 2)
   }
 
-  if (samples.length < 2) {
+  if (samples.length < 2 || axes.length === 0) {
     ctx.fillStyle = faintColor
     ctx.textAlign = 'center'
-    ctx.fillText(t('trend.waiting'), padLeft + plotW / 2, padTop + plotH / 2)
+    ctx.fillText(t(axes.length ? 'trend.waiting' : 'trend.select'), padLeft + plotW / 2, padTop + plotH / 2)
     return
   }
 
@@ -176,8 +181,10 @@ function draw(): void {
   ctx.beginPath()
   ctx.rect(padLeft, padTop, plotW, plotH)
   ctx.clip()
-  plot((s) => s.v, yLeft, voltageColor)
-  plot(secondary.pick, yRight, secondaryColor)
+  for (const axis of axes) {
+    const scale = (value: number) => padTop + (axis.max - value) / (axis.max - axis.min) * plotH
+    for (const item of axis.members) plot(sample => sample[item.key], scale, token(item.color))
+  }
   ctx.restore()
 }
 
@@ -190,7 +197,7 @@ function scheduleDraw(): void {
 }
 
 // Theme and locale change what the canvas paints, so redraw on both.
-watch([trace, rightKey, windowMs, theme, locale], scheduleDraw)
+watch([trace, visible, windowMs, theme, locale], scheduleDraw)
 
 onMounted(() => {
   observer = new ResizeObserver(scheduleDraw)
@@ -205,27 +212,24 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <PanelCard :title="t('trend.title')">
+  <PanelCard icon="chart" :title="t('trend.title')">
     <template #actions>
-      <select v-model="rightKey" class="compact" :title="t('trend.rightAxisTitle')">
-        <option v-for="(series, key) in RIGHT_SERIES" :key="key" :value="key">
-          {{ t('trend.rightAxis', { label: t(series.label), unit: series.unit }) }}
-        </option>
-      </select>
-      <select v-model.number="windowMs" class="compact">
+      <select v-model.number="windowMs" :aria-label="t('trend.duration')" class="compact">
         <option v-for="option in WINDOWS" :key="option.ms" :value="option.ms">
           {{ t(option.label) }}
         </option>
       </select>
-      <button :disabled="trace.length === 0" @click="clearTrace">{{ t('trend.clear') }}</button>
+      <button :disabled="trace.length === 0" @click="clearTrace"><UiIcon name="clear" />{{ t('trend.clear') }}</button>
     </template>
 
     <div class="legend">
-      <span><i class="swatch v" />{{ t('trend.voltage') }} (V)</span>
-      <span><i class="swatch" :class="rightKey" />{{ t(right.label) }} ({{ right.unit }})</span>
+      <label v-for="item in series" :key="item.key" :class="{ selected: selected.includes(item.key) }">
+        <input v-model="selected" type="checkbox" :value="item.key" :style="{ accentColor: 'var(' + item.color + ')' }" />
+        {{ t(item.label) }} ({{ item.unit }})
+      </label>
       <span class="count">{{ t('trend.samples', { count: trace.length }) }}</span>
     </div>
-    <canvas ref="canvas" />
+    <div class="plot-scroll"><canvas ref="canvas" :style="{ minWidth: units.length > 2 ? '410px' : '0' }" :aria-label="t('trend.title')" role="img" /></div>
   </PanelCard>
 </template>
 
@@ -246,37 +250,25 @@ canvas {
 .legend {
   display: flex;
   align-items: center;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 6px;
   font-size: 12px;
   color: var(--text-dim);
   margin-bottom: 8px;
 }
 
-.swatch {
-  display: inline-block;
-  width: 10px;
-  height: 3px;
-  border-radius: 2px;
-  margin-right: 6px;
-  vertical-align: middle;
+.legend label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  cursor: pointer;
 }
-
-.swatch.v {
-  background: var(--reading-v);
-}
-
-.swatch.i {
-  background: var(--reading-i);
-}
-
-.swatch.p {
-  background: var(--reading-p);
-}
-
-.swatch.temp {
-  background: var(--green);
-}
-
+.legend input { width: auto; margin: 0; }
+.legend .selected { color: var(--text); background: var(--bg-inset); border-color: var(--border-strong); }
+.plot-scroll { overflow-x: auto; }
 .count {
   margin-left: auto;
   color: var(--text-faint);

@@ -62,6 +62,18 @@ export async function checkOutput(): Promise<void> {
   }), { key: 'error.settingsChanged' })
   assert.equal(changed.device.writes.length, 1)
 
+  const delayed = fixture()
+  let reads = 0
+  delayed.device.getBasicSet = async () => ++reads === 2 ? { ...initial } : { ...delayed.device.settings }
+  delayed.device.measured = 6000
+  await delayed.run({ voSet: 6000 })
+  assert.equal(delayed.device.writes.length, 1)
+
+  const mismatch = fixture()
+  mismatch.device.getBasicSet = async () => ({ ...initial })
+  await assert.rejects(mismatch.run({ voSet: 6000 }), { key: 'error.readbackMismatch', detail: 'V 6000 mV → 5000 mV' })
+  assert.equal(mismatch.device.writes.length, 1)
+
   const manual = fixture()
   manual.device.rejectWrite = 1
   await assert.rejects(manual.run({}, true), { key: 'error.writeRejected' })

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiIcon from './UiIcon.vue'
 import { computed } from 'vue'
 import { useDp100 } from '../composables/useDp100'
 import { useLogger } from '../composables/useLogger'
@@ -19,11 +20,11 @@ const duration = computed(() => {
 </script>
 
 <template>
-  <PanelCard :title="t('log.title')">
+  <PanelCard icon="log" :title="t('log.title')">
     <template #actions>
-      <button :disabled="rowCount === 0 || recording" @click="clear">{{ t('log.clear') }}</button>
-      <button :disabled="rowCount === 0" @click="download">{{ t('log.save') }}</button>
-      <button :class="recording ? 'danger' : 'primary'" :disabled="!connected && !recording" @click="toggle">
+      <button :disabled="rowCount === 0 || recording" @click="clear"><UiIcon name="clear" />{{ t('log.clear') }}</button>
+      <button :disabled="rowCount === 0" @click="download"><UiIcon name="download" />{{ t('log.save') }}</button>
+      <button :class="recording ? 'danger' : 'primary'" :disabled="!connected && !recording" @click="toggle"><UiIcon :name="recording ? 'stop' : 'record'" />
         {{ recording ? t('log.stop') : t('log.start') }}
       </button>
     </template>

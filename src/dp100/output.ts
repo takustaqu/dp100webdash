@@ -5,7 +5,7 @@ type OutputDevice = Pick<Dp100, 'getBasicSet' | 'setBasicSet' | 'getBasicInfo'>
 export type SettingsPatch = Partial<Omit<BasicSet, 'index'>>
 
 export class OutputError extends Error {
-  constructor(readonly key: 'error.writeRejected' | 'error.outputMismatch' | 'error.settingsChanged') {
+  constructor(readonly key: 'error.writeRejected' | 'error.outputMismatch' | 'error.settingsChanged' | 'error.readbackMismatch', readonly detail = '') {
     super(key)
   }
 }
@@ -41,8 +41,14 @@ export async function updateOutput(
     checkSession()
     const next = { ...current, ...changes }
     if (!(await device.setBasicSet(next))) throw new OutputError('error.writeRejected')
-    const actual = await read()
-    if (!sameSettings(next, actual)) throw new OutputError('error.settingsChanged')
+    let actual = await read()
+    // An ACK can precede the updated readback. Retry only the read, and only
+    // when the entire previous snapshot is intact and the output state agrees.
+    if (!sameSettings(next, actual) && sameSettings(current, actual) && next.state === actual.state) {
+      await settle()
+      actual = await read()
+    }
+    if (!sameSettings(next, actual)) throw new OutputError('error.readbackMismatch', differences(next, actual))
     return actual
   }
 
@@ -63,7 +69,7 @@ export async function updateOutput(
 
   const target = current.voSet
   const live = await read()
-  if (!sameSettings(current, live)) throw new OutputError('error.settingsChanged')
+  if (!sameSettings(current, live)) throw new OutputError('error.settingsChanged', differences(current, live))
   const stepped = await write(live, { voSet: target > 0 ? target - 1 : 1 })
   // The readback following the step is also the live base for the restore.
   const restored = await write(stepped, { voSet: target })
@@ -73,4 +79,13 @@ export async function updateOutput(
 function sameSettings(a: BasicSet, b: BasicSet): boolean {
   return a.index === b.index && a.state === b.state && a.voSet === b.voSet &&
     a.ioSet === b.ioSet && a.ovpSet === b.ovpSet && a.ocpSet === b.ocpSet
+}
+
+function differences(expected: BasicSet, actual: BasicSet): string {
+  const fields = [
+    ['index', '#', ''], ['state', 'ON/OFF', ''], ['voSet', 'V', ' mV'],
+    ['ioSet', 'I', ' mA'], ['ovpSet', 'OVP', ' mV'], ['ocpSet', 'OCP', ' mA'],
+  ] as const
+  return fields.filter(([key]) => expected[key] !== actual[key])
+    .map(([key, label, unit]) => `${label} ${expected[key]}${unit} → ${actual[key]}${unit}`).join(', ')
 }

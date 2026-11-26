@@ -4,6 +4,7 @@
  */
 import { computed, ref, shallowRef, triggerRef } from 'vue'
 import { OutputError, outputTracking, updateOutput, type SettingsPatch } from '../dp100/output'
+import { observeCurrent, resetWarning, setpointsOf, type Setpoints } from './webPresets'
 import { Dp100 } from '../dp100/device'
 import { Limits, type BasicInfo, type BasicSet, type DeviceInfo, type SystemInfo } from '../dp100/protocol'
 import { t, type MessageKey } from '../i18n'
@@ -21,6 +22,9 @@ export interface Sample {
   vin: number
   /** Body temperature, degC. */
   temp: number
+  temp2: number
+  dc5v: number
+  voMax: number
 }
 
 export type SampleListener = (sample: Sample) => void
@@ -47,7 +51,8 @@ const busy = ref(false)
  */
 const errorKey = ref<MessageKey | null>(null)
 const errorText = ref<string | null>(null)
-const error = computed(() => (errorKey.value ? t(errorKey.value) : errorText.value))
+const errorDetail = ref('')
+const error = computed(() => (errorKey.value ? t(errorKey.value, { detail: errorDetail.value }) : errorText.value))
 
 const deviceInfo = ref<DeviceInfo | null>(null)
 const basicInfo = ref<BasicInfo | null>(null)
@@ -85,7 +90,8 @@ function sameSetpoints(a: BasicSet, b: BasicSet): boolean {
   )
 }
 
-function fail(key: MessageKey): void {
+function fail(key: MessageKey, detail = ''): void {
+  errorDetail.value = detail
   errorText.value = null
   errorKey.value = key
   pollErrorShown = false
@@ -115,6 +121,9 @@ function pushSample(info: BasicInfo): void {
     p: (info.vout / 1000) * (info.iout / 1000),
     vin: info.vin / 1000,
     temp: info.temp1 / 10,
+    temp2: info.temp2 / 10,
+    dc5v: info.dc5v / 1000,
+    voMax: info.voMax / 1000,
   }
   // Mutated in place and signalled manually: a shallowRef keeps Vue from
   // proxying every sample, which matters once the trace is thousands long.
@@ -126,6 +135,7 @@ function pushSample(info: BasicInfo): void {
 }
 
 function resetSession(): void {
+  resetWarning()
   deviceInfo.value = null
   basicInfo.value = null
   basicSet.value = null
@@ -145,6 +155,7 @@ async function poll(): Promise<void> {
     const info = await device.getBasicInfo()
     if (dp100.value !== device) return
     basicInfo.value = info
+    observeCurrent(info.iout, performance.now())
     pushSample(info)
 
     if (pollCounter % SETPOINT_POLL_DIVIDER === 0) {
@@ -160,6 +171,7 @@ async function poll(): Promise<void> {
   } catch (err) {
     // Ignore errors caused by an intentional or physical disconnect.
     if (dp100.value !== device) return
+    resetWarning()
     setError(err)
     pollErrorShown = true
   } finally {
@@ -317,7 +329,7 @@ export function useDp100() {
       return result
     } catch (err) {
       if (dp100.value !== device) return null
-      if (err instanceof OutputError) fail(err.key)
+      if (err instanceof OutputError) fail(err.key, err.detail)
       else setError(err)
       pollErrorShown = false
       return null
@@ -378,12 +390,11 @@ export function useDp100() {
     const preset = presets.value[index]
     if (!preset) return false
 
-    const ok = await applySettings({
-      voSet: preset.voSet,
-      ioSet: preset.ioSet,
-      ovpSet: preset.ovpSet,
-      ocpSet: preset.ocpSet,
-    })
+    return recallSetpoints(preset)
+  }
+
+  async function recallSetpoints(settings: Setpoints): Promise<boolean> {
+    const ok = await applySettings(setpointsOf(settings))
     if (ok) lastPresetRecallAt.value = Date.now()
     return ok
   }
@@ -440,14 +451,11 @@ export function useDp100() {
     setOutput,
     presets,
     presetsLoading,
-    /** Slot whose stored values match the setpoints currently in effect. */
-    matchingPreset: computed(() => {
-      const current = basicSet.value
-      if (!current) return -1
-      return presets.value.findIndex((preset) => preset !== null && sameSetpoints(preset, current))
-    }),
+    matchesSettings: (preset: BasicSet | null) =>
+      !!preset && !!basicSet.value && sameSetpoints(preset, basicSet.value),
     reloadPresets,
     recallPreset,
+    recallSetpoints,
     refreshSystemInfo,
     clearTrace,
     onSample,

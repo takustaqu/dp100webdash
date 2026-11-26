@@ -38,6 +38,10 @@
 
   /* Instrument colours for the readings and chart series. Kept separate from
      --amber etc., which carry small warning text and need higher contrast. */
+  --graph-input: #55ced7;
+  --graph-limit: #e692ce;
+  --graph-rail: #d3ca78;
+  --graph-temp2: #ef8d80;
   --reading-v: #4da3ff;
   --reading-i: #ffb454;
   --reading-p: #b48cff;
@@ -93,6 +97,10 @@
 
   /* Saturated rather than darkened: these only carry large display numerals
      and chart lines, where AA needs 3:1 instead of 4.5:1. */
+  --graph-input: #007983;
+  --graph-limit: #98397c;
+  --graph-rail: #786910;
+  --graph-temp2: #aa4033;
   --reading-v: #0f62d0;
   --reading-i: #d9730d;
   --reading-p: #7048c8;
@@ -141,6 +149,13 @@ button {
   white-space: nowrap;
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s, opacity 0.12s;
+}
+
+button:has(> .ui-icon) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
 }
 
 button:hover:not(:disabled) {

@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { ref } from 'vue'
+import PresetRow from './PresetRow.vue'
+import WebPresets from './WebPresets.vue'
+import UiIcon from './UiIcon.vue'
 import { useDp100 } from '../composables/useDp100'
 import { useI18n } from '../i18n'
 import PanelCard from './PanelCard.vue'
@@ -10,100 +14,81 @@ const {
   outputOn,
   presets,
   presetsLoading,
-  matchingPreset,
+  matchesSettings,
   reloadPresets,
   recallPreset,
 } = useDp100()
 const { t } = useI18n()
+const sources = ['device', 'app'] as const
+const source = ref<typeof sources[number]>('device')
+
+function navigate(event: KeyboardEvent): void {
+  const next = event.key === 'Home' ? 'device' : event.key === 'End' ? 'app' :
+    ['ArrowLeft', 'ArrowRight'].includes(event.key) ? (source.value === 'device' ? 'app' : 'device') : null
+  if (!next) return
+  event.preventDefault()
+  source.value = next
+  document.getElementById('preset-tab-' + next)?.focus()
+}
 </script>
 
 <template>
-  <PanelCard :title="t('preset.title')" :hint="t('preset.hint')">
+  <PanelCard icon="presets" :title="t('preset.title')">
     <template #actions>
-      <button :disabled="!connected || presetsLoading || busy" @click="reloadPresets">
+      <button v-if="source === 'device'" :disabled="!connected || presetsLoading || busy" @click="reloadPresets"><UiIcon name="refresh" />
         {{ presetsLoading ? t('preset.loading') : t('preset.reload') }}
       </button>
     </template>
 
-    <div v-if="connected" class="table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>{{ t('preset.voltage') }}</th>
-            <th><abbr :title="t('preset.currentTitle')">{{ t('preset.current') }}</abbr></th>
-            <th><abbr :title="t('preset.ovpTitle')">{{ t('preset.ovp') }}</abbr></th>
-            <th><abbr :title="t('preset.ocpTitle')">{{ t('preset.ocp') }}</abbr></th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="(preset, index) in presets"
-            :key="index"
-            :class="{ active: matchingPreset === index }"
-          >
-            <td>
-              {{ index }}
-              <span v-if="matchingPreset === index" class="badge">{{ t('preset.inUse') }}</span>
-            </td>
-            <td>{{ preset ? (preset.voSet / 1000).toFixed(3) : '—' }}</td>
-            <td>{{ preset ? (preset.ioSet / 1000).toFixed(3) : '—' }}</td>
-            <td>{{ preset ? (preset.ovpSet / 1000).toFixed(3) : '—' }}</td>
-            <td>{{ preset ? (preset.ocpSet / 1000).toFixed(3) : '—' }}</td>
-            <td class="row-actions">
-              <button :disabled="!preset || busy" @click="recallPreset(index)">
-                {{ t('preset.recall') }}
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <div class="sources" role="tablist" :aria-label="t('preset.title')" @keydown="navigate">
+      <button v-for="key in sources" :id="'preset-tab-' + key" :key="key" role="tab"
+        :aria-selected="source === key" :aria-controls="'preset-panel-' + key" :tabindex="source === key ? 0 : -1"
+        @click="source = key">{{ t(key === 'device' ? 'web.device' : 'web.app') }}</button>
     </div>
-
+    <div id="preset-panel-app" role="tabpanel" aria-labelledby="preset-tab-app" :hidden="source !== 'app'">
+      <WebPresets />
+    </div>
+    <div id="preset-panel-device" role="tabpanel" aria-labelledby="preset-tab-device" :hidden="source !== 'device'">
+      <ul v-if="connected">
+        <PresetRow v-for="(preset, index) in presets" :key="index" :title="t('preset.slot', { index })" :settings="preset">
+          <template #status>
+            <span v-if="basicSet?.index === index" class="slot-tag">{{ t('preset.activeSlot') }}</span>
+            <span v-if="matchesSettings(preset)" class="slot-tag match">{{ t('preset.match') }}</span>
+          </template>
+          <button :disabled="!preset || busy" @click="recallPreset(index)">{{ t('preset.recall') }}</button>
+        </PresetRow>
+      </ul>
     <p v-if="!connected" class="empty">{{ t('preset.notConnected') }}</p>
     <p v-else-if="outputOn" class="warning">⚠ {{ t('preset.outputOnWarning') }}</p>
     <p v-else class="empty">
       {{ t('preset.help') }}
-      <span class="slot">{{ t('preset.activeSlot', { index: basicSet?.index ?? '—' }) }}</span>
     </p>
+    </div>
   </PanelCard>
 </template>
 
 <style scoped>
-/* Five columns of numbers plus the recall button do not fit a phone-width card. */
-.table-scroll {
-  overflow-x: auto;
-  margin: 0 -16px;
-  padding: 0 16px;
+.sources { display: flex; border-bottom: 1px solid var(--border-strong); margin: -6px 0 14px; }
+.sources button {
+  border: 0;
+  border-radius: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  padding: 9px 12px;
+  color: var(--text-dim);
 }
-
-.table-scroll table {
-  min-width: 440px;
-}
-
-.row-actions {
-  display: flex;
-  gap: 6px;
-  justify-content: flex-end;
-}
-
-.row-actions button {
-  padding: 4px 10px;
-  font-size: 12px;
-}
-
-tr.active td {
-  background: var(--tint-accent);
-}
-
-.badge {
-  font-size: 10px;
+.sources button:hover { background: var(--surface-hover); }
+.sources button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+ul { margin: 0; padding: 0; list-style: none; }
+.slot-tag {
+  display: block;
+  width: max-content;
+  font: 600 11px/1.5 system-ui, sans-serif;
   color: var(--accent);
-  border: 1px solid var(--accent);
-  border-radius: 999px;
-  padding: 1px 6px;
-  margin-left: 6px;
+}
+
+.slot-tag.match {
+  color: var(--text-dim);
 }
 
 p {
@@ -123,15 +108,4 @@ p:first-child {
   color: var(--amber);
 }
 
-.slot {
-  display: block;
-  margin-top: 4px;
-  font-family: var(--mono);
-}
-
-abbr {
-  text-decoration: underline dotted var(--text-faint);
-  text-underline-offset: 3px;
-  cursor: help;
-}
 </style>
