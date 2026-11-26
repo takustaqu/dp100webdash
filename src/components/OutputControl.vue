@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useDp100 } from '../composables/useDp100'
 import { Limits } from '../dp100/protocol'
 import { useI18n, type MessageKey } from '../i18n'
+import { settingsFromFields, type FieldKey } from './outputFields'
 import PanelCard from './PanelCard.vue'
 
 const {
@@ -19,24 +20,19 @@ const {
 } = useDp100()
 const { t } = useI18n()
 
-const voltage = ref(0)
-const current = ref(0)
-const ovp = ref(0)
-const ocp = ref(0)
-const edited = ref(false)
+const fields = reactive<Record<FieldKey, number | string>>({ voSet: '', ioSet: '', ovpSet: '', ocpSet: '' })
+const edited = reactive(new Set<FieldKey>())
+const patch = computed(() => settingsFromFields(fields, edited))
 
-// Keep the form in sync with the device until the user starts typing.
-watch(
-  basicSet,
-  (set) => {
-    if (!set || edited.value) return
-    voltage.value = set.voSet / 1000
-    current.value = set.ioSet / 1000
-    ovp.value = set.ovpSet / 1000
-    ocp.value = set.ocpSet / 1000
-  },
-  { immediate: true },
-)
+function syncFields(): void {
+  const set = basicSet.value
+  if (!set) return
+  for (const key of Object.keys(fields) as FieldKey[]) {
+    if (!edited.has(key)) fields[key] = set[key] / 1000
+  }
+}
+
+watch(basicSet, syncFields, { immediate: true })
 
 // Recalling a preset replaces the live setpoints, so drop any unapplied edits.
 watch(lastPresetRecallAt, () => {
@@ -44,7 +40,7 @@ watch(lastPresetRecallAt, () => {
 })
 
 watch(connected, (isConnected) => {
-  if (!isConnected) edited.value = false
+  if (!isConnected) edited.clear()
 })
 
 /** Highest output the present input voltage can support. */
@@ -55,37 +51,23 @@ const voMax = computed(() => {
 
 const warnings = computed(() => {
   const list: string[] = []
-  if (voltage.value > voMax.value) {
+  if (!patch.value) return list
+  if (Number(fields.voSet) > voMax.value) {
     list.push(t('output.warnVoMax', { value: voMax.value.toFixed(3) }))
   }
-  if (ovp.value > 0 && voltage.value > ovp.value) list.push(t('output.warnOvp'))
-  if (ocp.value > 0 && current.value >= ocp.value) list.push(t('output.warnOcp'))
+  if (Number(fields.ovpSet) > 0 && Number(fields.voSet) > Number(fields.ovpSet)) list.push(t('output.warnOvp'))
+  if (Number(fields.ocpSet) > 0 && Number(fields.ioSet) >= Number(fields.ocpSet)) list.push(t('output.warnOcp'))
   return list
 })
 
-function clamp(value: number, max: number): number {
-  if (!Number.isFinite(value)) return 0
-  return Math.min(Math.max(value, 0), max)
-}
-
 async function apply(): Promise<void> {
-  const ok = await applySettings({
-    voSet: Math.round(clamp(voltage.value, Limits.voltageMax / 1000) * 1000),
-    ioSet: Math.round(clamp(current.value, Limits.currentMax / 1000) * 1000),
-    ovpSet: Math.round(clamp(ovp.value, Limits.ovpMax / 1000) * 1000),
-    ocpSet: Math.round(clamp(ocp.value, Limits.ocpMax / 1000) * 1000),
-  })
-  if (ok) edited.value = false
+  if (!patch.value) return
+  if (await applySettings(patch.value)) revert()
 }
 
 function revert(): void {
-  edited.value = false
-  const set = basicSet.value
-  if (!set) return
-  voltage.value = set.voSet / 1000
-  current.value = set.ioSet / 1000
-  ovp.value = set.ovpSet / 1000
-  ocp.value = set.ocpSet / 1000
+  edited.clear()
+  syncFields()
 }
 
 type HelpKey = 'voltage' | 'current' | 'ovp' | 'ocp'
@@ -126,10 +108,10 @@ watch(activeHelp, (key) => {
 <template>
   <PanelCard :title="t('output.title')">
     <template #actions>
-      <button :disabled="!connected || busy || !edited" @click="revert">
+      <button :disabled="!connected || busy || !edited.size" @click="revert">
         {{ t('output.revert') }}
       </button>
-      <button class="primary" :disabled="!connected || busy" @click="apply">
+      <button class="primary" :disabled="!connected || busy || !patch" @click="apply">
         {{ t('output.apply') }}
       </button>
     </template>
@@ -145,14 +127,14 @@ watch(activeHelp, (key) => {
         >
           <span>{{ t('output.voltage') }} <small>V</small></span>
           <input
-            v-model.number="voltage"
+            v-model.number="fields.voSet"
             type="number"
             step="0.001"
             min="0"
             :max="Limits.voltageMax / 1000"
-            :disabled="!connected"
+            :disabled="!connected || busy"
             :aria-describedby="activeHelp === 'voltage' ? 'field-help' : undefined"
-            @input="edited = true"
+            @input="edited.add('voSet')"
           />
         </label>
         <label
@@ -164,14 +146,14 @@ watch(activeHelp, (key) => {
         >
           <span>{{ t('output.current') }} <small>A</small></span>
           <input
-            v-model.number="current"
+            v-model.number="fields.ioSet"
             type="number"
             step="0.001"
             min="0"
             :max="Limits.currentMax / 1000"
-            :disabled="!connected"
+            :disabled="!connected || busy"
             :aria-describedby="activeHelp === 'current' ? 'field-help' : undefined"
-            @input="edited = true"
+            @input="edited.add('ioSet')"
           />
         </label>
         <label
@@ -183,14 +165,14 @@ watch(activeHelp, (key) => {
         >
           <span>{{ t('output.ovp') }} <small>V</small></span>
           <input
-            v-model.number="ovp"
+            v-model.number="fields.ovpSet"
             type="number"
             step="0.001"
             min="0"
             :max="Limits.ovpMax / 1000"
-            :disabled="!connected"
+            :disabled="!connected || busy"
             :aria-describedby="activeHelp === 'ovp' ? 'field-help' : undefined"
-            @input="edited = true"
+            @input="edited.add('ovpSet')"
           />
         </label>
         <label
@@ -202,14 +184,14 @@ watch(activeHelp, (key) => {
         >
           <span>{{ t('output.ocp') }} <small>A</small></span>
           <input
-            v-model.number="ocp"
+            v-model.number="fields.ocpSet"
             type="number"
             step="0.001"
             min="0"
             :max="Limits.ocpMax / 1000"
-            :disabled="!connected"
+            :disabled="!connected || busy"
             :aria-describedby="activeHelp === 'ocp' ? 'field-help' : undefined"
-            @input="edited = true"
+            @input="edited.add('ocpSet')"
           />
         </label>
       </div>
@@ -231,7 +213,7 @@ watch(activeHelp, (key) => {
     </div>
 
     <p v-for="warning in warnings" :key="warning" class="warning">⚠ {{ warning }}</p>
-    <p v-if="edited" class="note">{{ t('output.pending') }}</p>
+    <p v-if="edited.size" class="note">{{ t('output.pending') }}</p>
 
     <div v-if="outputStale" class="stale">
       <p>

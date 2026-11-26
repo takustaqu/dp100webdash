@@ -3,6 +3,7 @@
  * in-memory trace used by the chart.
  */
 import { computed, ref, shallowRef, triggerRef } from 'vue'
+import { OutputError, outputTracking, updateOutput, type SettingsPatch } from '../dp100/output'
 import { Dp100 } from '../dp100/device'
 import { Limits, type BasicInfo, type BasicSet, type DeviceInfo, type SystemInfo } from '../dp100/protocol'
 import { t, type MessageKey } from '../i18n'
@@ -77,18 +78,6 @@ let disconnectHooked = false
  * would wipe a user-action failure (e.g. a rejected write) almost instantly.
  */
 let pollErrorShown = false
-
-/**
- * True when the output is on and tracking the stored setpoint. Constant-current
- * operation and an input too weak to reach the setpoint both pull the voltage
- * down legitimately, so neither counts as a failure to track.
- */
-function outputTracking(set: BasicSet, info: BasicInfo): boolean {
-  if (set.state !== 1 || set.voSet === 0) return true
-  if (info.voMax > 0 && set.voSet > info.voMax) return true
-  if (info.iout >= set.ioSet * 0.95) return true
-  return Math.abs(info.vout - set.voSet) <= Math.max(50, set.voSet * 0.05)
-}
 
 function sameSetpoints(a: BasicSet, b: BasicSet): boolean {
   return (
@@ -320,13 +309,16 @@ export function useDp100() {
       fail('error.notConnected')
       return null
     }
+    if (busy.value) return null
     busy.value = true
     try {
       const result = await action(device)
       clearActionError()
       return result
     } catch (err) {
-      setError(err)
+      if (dp100.value !== device) return null
+      if (err instanceof OutputError) fail(err.key)
+      else setError(err)
       pollErrorShown = false
       return null
     } finally {
@@ -334,74 +326,31 @@ export function useDp100() {
     }
   }
 
-  /**
-   * Writes the setpoints into the active working set (index flag 0x20), which
-   * is what actually drives the output. `current.index` comes from the 0x80
-   * readback, so the write always lands on whichever slot the device reports
-   * as active.
-   */
-  async function writeSettingsWith(device: Dp100, patch: Partial<BasicSet>): Promise<boolean> {
-    const current = basicSet.value
-    if (!current) return false
-    const next: BasicSet = { ...current, ...patch }
-    const accepted = await device.setBasicSet(next)
-    basicSet.value = await device.getBasicSet()
-    lastWriteAt.value = Date.now()
-    return accepted
-  }
-
-  /** Forces the device to re-latch `target` (mV) onto the output. */
-  async function relatchOutputWith(device: Dp100, target: number): Promise<boolean> {
-    await writeSettingsWith(device, { voSet: target > 0 ? target - 1 : 1 })
-    return writeSettingsWith(device, { voSet: target })
-  }
-
-  /**
-   * Applies setpoints and verifies that the output actually followed.
-   *
-   * On real hardware a single accepted write sometimes updates the stored
-   * setpoint without moving the output — the readback then reports the new
-   * value while the output stays put, so the write looks successful. Stepping
-   * 1 mV away and straight back re-latches it. This runs only when the output
-   * is measurably not tracking, so the normal path stays a single write.
-   *
-   * Held inside a single `withDevice` call so `busy` stays true across the
-   * settle window and concurrent writes cannot interleave with re-latching.
-   */
-  async function applySettings(patch: Partial<BasicSet>): Promise<boolean> {
+  async function changeOutput(patch: SettingsPatch, manualRecovery: boolean): Promise<boolean> {
     if (!basicSet.value) {
       fail('error.noSettings')
       return false
     }
     const ok = await withDevice(async (device) => {
-      if (!(await writeSettingsWith(device, patch))) return false
-
-      const set = basicSet.value
-      if (!set || set.state !== 1) return true
-
-      await delay(SETTLE_MS)
-      if (dp100.value !== device) return false
-      const info = await device.getBasicInfo()
-      if (outputTracking(set, info)) return true
-
-      return relatchOutputWith(device, set.voSet)
+      await updateOutput(device, patch, manualRecovery, () => {
+        if (dp100.value !== device) throw new Error('Device disconnected')
+      }, (set) => {
+        basicSet.value = set
+      }, () => {
+        lastWriteAt.value = Date.now()
+        return delay(SETTLE_MS)
+      })
+      return true
     })
-    // The device answers every write with an accept/reject byte. Silently
-    // dropping a rejection is what made a failed apply look like a no-op.
-    if (ok === false) fail('error.writeRejected')
     return ok === true
   }
 
-  /** Manual recovery for the 出力へ再適用 button. */
-  async function reapplyOutput(): Promise<boolean> {
-    const current = basicSet.value
-    if (!current) {
-      fail('error.noSettings')
-      return false
-    }
-    const ok = await withDevice((device) => relatchOutputWith(device, current.voSet))
-    if (ok === false) fail('error.writeRejected')
-    return ok === true
+  function applySettings(patch: SettingsPatch): Promise<boolean> {
+    return changeOutput(patch, false)
+  }
+
+  function reapplyOutput(): Promise<boolean> {
+    return changeOutput({}, true)
   }
 
   async function setOutput(on: boolean): Promise<boolean> {

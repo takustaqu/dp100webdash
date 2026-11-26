@@ -147,6 +147,8 @@ const ja = {
   'error.noSettings': '設定値を読み出せていません',
   'error.disconnected': 'デバイスが切断されました',
   'error.writeRejected': 'デバイスが設定の書き込みを拒否しました',
+  'error.outputMismatch': '再適用後も実測電圧が設定値と一致しません。出力を確認してください。',
+  'error.settingsChanged': '本体の設定が変わったため、書き込みを中止しました。',
 }
 
 /** Keys are defined by the Japanese catalogue; English must cover all of them. */
@@ -299,6 +301,8 @@ const en: Record<MessageKey, string> = {
   'error.noSettings': 'The current settings have not been read yet',
   'error.disconnected': 'The device was disconnected',
   'error.writeRejected': 'The device rejected the settings write',
+  'error.outputMismatch': 'The measured voltage still differs from the target after reapplying. Check the output.',
+  'error.settingsChanged': 'The device settings changed. The operation was stopped.',
 }
 
 export const messages: Record<Locale, Record<MessageKey, string>> = { ja, en }

@@ -6,6 +6,7 @@
  *
  *   node --run test
  */
+import { checkOutput } from './output.test'
 import { crc16Modbus } from '../src/dp100/crc16'
 import {
   Op,
@@ -147,6 +148,8 @@ try {
   shortPayloadThrew = err instanceof RangeError
 }
 check('short SystemInfo throws RangeError', shortPayloadThrew, true)
+
+await checkOutput()
 
 console.log(failures === 0 ? '\nAll checks passed.' : `\n${failures} check(s) failed.`)
 process.exit(failures === 0 ? 0 : 1)
