@@ -5,7 +5,7 @@ import { useDp100 } from '../composables/useDp100'
 import { currentWarning, setCurrentWarning, warningStorageFailed } from '../composables/webPresets'
 import { Limits } from '../dp100/protocol'
 import { useI18n, type MessageKey } from '../i18n'
-import { settingsFromFields, type FieldKey } from './outputFields'
+import { coalesce, createThrottle, settingsFromFields, settledKeys, type FieldKey } from './outputFields'
 import PanelCard from './PanelCard.vue'
 
 const {
@@ -23,8 +23,8 @@ const {
 const { t } = useI18n()
 
 const setpointControls = [
-  { key: 'voSet', help: 'voltage', label: 'output.voltage', unit: 'V', max: Limits.voltageMax / 1000 },
-  { key: 'ioSet', help: 'current', label: 'output.current', unit: 'A', max: Limits.currentMax / 1000 },
+  { key: 'voSet', help: 'voltage', label: 'output.voltage', unit: 'V', step: 0.01, max: Limits.voltageMax / 1000 },
+  { key: 'ioSet', help: 'current', label: 'output.current', unit: 'A', step: 0.001, max: Limits.currentMax / 1000 },
 ] as const
 
 const fields = reactive<Record<FieldKey, number | string>>({ voSet: '', ioSet: '', ovpSet: '', ocpSet: '' })
@@ -79,6 +79,9 @@ const voMax = computed(() => {
   return reported > 0 ? reported / 1000 : Limits.voltageMax / 1000
 })
 
+/** The output cannot exceed voMax, which the present input voltage sets. */
+const aboveVoMax = computed(() => edited.has('voSet') && Number(fields.voSet) > voMax.value)
+
 const warnings = computed(() => {
   const list: string[] = []
   if (!patch.value) return list
@@ -99,17 +102,79 @@ function stepByOne(event: KeyboardEvent, key: FieldKey): void {
   const next = Math.min(Number(input.max), Math.max(0, (Math.round(base * 1000) + delta) / 1000))
   fields[key] = next
   edited.add(key)
+  onCommitted()
+}
+
+function commitWarning(): void {
+  if (!warningEdited.value || !warningValid.value) return
+  const ma = Math.round(Number(warningAmps.value) * 1000)
+  setCurrentWarning({ enabled: warningEnabled.value,
+    threshold: ma >= 1 && ma <= Limits.currentMax ? ma : currentWarning.value.threshold })
+  syncWarning()
 }
 
 async function apply(): Promise<void> {
-  if (!patch.value || !warningValid.value) return
+  if (!patch.value || !warningValid.value || aboveVoMax.value) return
   if ((edited.size || !warningEdited.value) && !(await applySettings(patch.value))) return
-  if (warningEdited.value) {
-    const ma = Math.round(Number(warningAmps.value) * 1000)
-    setCurrentWarning({ enabled: warningEnabled.value,
-      threshold: ma >= 1 && ma <= Limits.currentMax ? ma : currentWarning.value.threshold })
-  }
+  commitWarning()
   revert()
+}
+
+// Live apply: writes edits as they are made instead of waiting for 適用.
+const LIVE_KEY = 'dp100.liveApply.v1'
+const liveApply = ref((() => {
+  try { return localStorage.getItem(LIVE_KEY) === '1' } catch { return false }
+})())
+watch(liveApply, (on) => {
+  try { localStorage.setItem(LIVE_KEY, on ? '1' : '0') } catch { /* keep the in-memory choice */ }
+})
+
+/**
+ * Whether the next live write should wait for the output to follow. Drag
+ * updates skip it to keep up with the slider; releases and number fields
+ * verify. Sticky until consumed, so a release coalesced behind a drag write
+ * is still verified.
+ */
+let verifyNext = false
+
+/** Sends the current edits; a failure leaves them pending for the next edit. */
+const commitLive = coalesce(async () => {
+  // Another action (a preset recall, say) may hold the device; wait for it
+  // rather than dropping the edit until the next one.
+  while (busy.value && connected.value) await new Promise((resolve) => setTimeout(resolve, 50))
+  const verify = verifyNext
+  verifyNext = false
+  if (!liveApply.value || !edited.size || !patch.value || aboveVoMax.value) return
+  const sent = { ...patch.value }
+  if (!(await applySettings(sent, { verify }))) return
+  for (const key of settledKeys(sent, settingsFromFields(fields, edited))) edited.delete(key)
+  syncFields()
+})
+
+/**
+ * Drag updates are throttled, not debounced; coalescing then sends the
+ * newest position as soon as the previous write is done.
+ */
+const liveThrottle = createThrottle(() => void commitLive(), 40)
+
+/** Slider moved: write soon, without waiting for the output to follow. */
+function liveDrag(): void {
+  if (liveApply.value) liveThrottle.schedule()
+}
+
+/** A value was committed (release, Enter, blur, arrow key): write now and verify. */
+function onCommitted(): void {
+  if (!liveApply.value) return
+  verifyNext = true
+  liveThrottle.now()
+}
+
+watch(connected, (isConnected) => {
+  if (!isConnected) liveThrottle.cancel()
+})
+
+function onWarningCommitted(): void {
+  if (liveApply.value) commitWarning()
 }
 
 function revert(): void {
@@ -156,10 +221,14 @@ watch(activeHelp, (key) => {
 <template>
   <PanelCard icon="controls" :title="t('output.title')">
     <template #actions>
+      <label class="live-toggle" :title="t('output.liveHint')">
+        <input v-model="liveApply" type="checkbox" role="switch" />
+        {{ t('output.live') }}
+      </label>
       <button :disabled="!connected || busy || (!edited.size && !warningEdited)" @click="revert"><UiIcon name="undo" />
         {{ t('output.revert') }}
       </button>
-      <button class="primary" :disabled="!connected || busy || !patch || !warningValid" @click="apply"><UiIcon name="check" />
+      <button v-if="!liveApply" class="primary" :disabled="!connected || busy || !patch || !warningValid || aboveVoMax" @click="apply"><UiIcon name="check" />
         {{ t('output.apply') }}
       </button>
     </template>
@@ -171,14 +240,16 @@ watch(activeHelp, (key) => {
           <label @mouseenter="hovered = control.help" @mouseleave="hovered = null"
             @focusin="focused = control.help" @focusout="focused = null">
             <span :id="control.key + '-label'">{{ t(control.label) }} <small>{{ control.unit }}</small></span>
-            <input v-model.number="fields[control.key]" type="number" min="0" step="0.001"
-              :max="control.max" :disabled="!connected || busy"
+            <input v-model.number="fields[control.key]" type="number" min="0" :step="control.step"
+              :max="control.max" :disabled="!connected || (busy && !liveApply)"
               :aria-describedby="activeHelp === control.help ? 'field-help' : undefined"
-              @keydown="stepByOne($event, control.key)" @input="edited.add(control.key)" />
+              @keydown="stepByOne($event, control.key)" @input="edited.add(control.key)"
+              @change="onCommitted" />
           </label>
-          <input v-model.number="fields[control.key]" type="range" min="0" step="0.001"
-            :max="control.max" :aria-labelledby="control.key + '-label'" :disabled="!connected || busy"
-            @keydown="stepByOne($event, control.key)" @input="edited.add(control.key)" />
+          <input v-model.number="fields[control.key]" type="range" min="0" :step="control.step"
+            :max="control.max" :aria-labelledby="control.key + '-label'" :disabled="!connected || (busy && !liveApply)"
+            @keydown="stepByOne($event, control.key)" @input="edited.add(control.key); liveDrag()"
+            @change="onCommitted" />
         </div>
       </div>
       <div class="protections">
@@ -194,12 +265,13 @@ watch(activeHelp, (key) => {
             v-model.number="fields.ovpSet"
             @keydown="stepByOne($event, 'ovpSet')"
             type="number"
-            step="0.001"
+            step="0.01"
             min="0"
             :max="Limits.ovpMax / 1000"
-            :disabled="!connected || busy"
+            :disabled="!connected || (busy && !liveApply)"
             :aria-describedby="activeHelp === 'ovp' ? 'field-help' : undefined"
             @input="edited.add('ovpSet')"
+            @change="onCommitted"
           />
         </label>
         <label
@@ -217,19 +289,21 @@ watch(activeHelp, (key) => {
             step="0.001"
             min="0"
             :max="Limits.ocpMax / 1000"
-            :disabled="!connected || busy"
+            :disabled="!connected || (busy && !liveApply)"
             :aria-describedby="activeHelp === 'ocp' ? 'field-help' : undefined"
             @input="edited.add('ocpSet')"
+            @change="onCommitted"
           />
         </label>
         <div class="warning-setting">
           <label class="warning-toggle">
-            <input v-model="warningEnabled" type="checkbox" :disabled="!connected || busy" @change="toggleWarning" />
+            <input v-model="warningEnabled" type="checkbox" :disabled="!connected || busy" @change="toggleWarning(); onWarningCommitted()" />
             {{ t('warning.title') }} <small>A</small>
           </label>
           <input v-model.number="warningAmps" type="number" min="0.001" :max="Limits.currentMax / 1000" step="0.001"
             :aria-label="t('warning.threshold')" :aria-invalid="!warningValid"
-            :disabled="!connected || busy || !warningEnabled" @input="warningEdited = true" />
+            :disabled="!connected || busy || !warningEnabled" @input="warningEdited = true"
+            @change="onWarningCommitted" />
         </div>
       </div>
 
@@ -253,7 +327,7 @@ watch(activeHelp, (key) => {
     <p v-if="warningStorageFailed" class="warning">{{ t('warning.storage') }}</p>
 
     <p v-for="warning in warnings" :key="warning" class="warning">⚠ {{ warning }}</p>
-    <p v-if="edited.size || warningEdited" class="note">{{ t('output.pending') }}</p>
+    <p v-if="edited.size || warningEdited" class="note">{{ t(liveApply ? 'output.livePending' : 'output.pending') }}</p>
 
     <div v-if="outputStale" class="stale">
       <p>
@@ -307,6 +381,19 @@ watch(activeHelp, (key) => {
 }
 
 .warning-setting { display: grid; gap: 6px; }
+
+.live-toggle {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  margin-right: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.live-toggle input { margin: 0; accent-color: var(--accent, currentColor); }
 .warning-setting .warning-toggle { flex-direction: row; align-items: center; }
 .warning-toggle input { margin: 0; }
 

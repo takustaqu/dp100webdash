@@ -8,6 +8,7 @@
  */
 import { checkWebPresets } from './webPresets.test'
 import { checkOutput } from './output.test'
+import { checkDevice } from './device.test'
 import { crc16Modbus } from '../src/dp100/crc16'
 import {
   Op,
@@ -151,6 +152,7 @@ try {
 check('short SystemInfo throws RangeError', shortPayloadThrew, true)
 
 await checkOutput()
+await checkDevice()
 checkWebPresets()
 
 console.log(failures === 0 ? '\nAll checks passed.' : `\n${failures} check(s) failed.`)

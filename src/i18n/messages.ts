@@ -59,6 +59,9 @@ const ja = {
   'output.start': '出力をONにする',
   'output.stop': '出力をOFFにする',
   'output.pending': '未適用の変更があります。',
+  'output.live': '即時適用',
+  'output.liveHint': 'スライダーは動かすと、数値欄は Enter・フォーカスを外す・矢印で確定すると本体に書き込みます',
+  'output.livePending': '数値欄は Enter かフォーカスを外すと適用されます。',
   'output.warnVoMax': '入力電圧では {value} V までしか出力できません',
   'output.warnOvp': '設定電圧が OVP を超えています。出力した瞬間に過電圧保護で遮断されます',
   'output.warnOcp': '電流制限が OCP 以上です。定電流動作に入る前に過電流保護で遮断されます',
@@ -176,6 +179,7 @@ const ja = {
   'error.outputMismatch': '再適用後も実測電圧が設定値と一致しません。出力を確認してください。',
   'error.settingsChanged': '再適用前に本体設定が変わりました（直前 → 現在：{detail}）。',
   'error.readbackMismatch': '書き込み後の本体設定を確認できませんでした（指定 → 読み戻し：{detail}）。',
+  'error.aboveVoMax': '入力電圧で出せる上限を超えるため、書き込みませんでした（{detail}）。',
 }
 
 /** Keys are defined by the Japanese catalogue; English must cover all of them. */
@@ -238,6 +242,9 @@ const en: Record<MessageKey, string> = {
   'output.start': 'Enable output',
   'output.stop': 'Disable output',
   'output.pending': 'You have unapplied changes.',
+  'output.live': 'Apply instantly',
+  'output.liveHint': 'Sliders write as you drag; number fields write on Enter, blur or the arrow keys',
+  'output.livePending': 'Number fields apply on Enter or when you leave the field.',
   'output.warnVoMax': 'The present input voltage only supports up to {value} V',
   'output.warnOvp': 'The voltage setpoint exceeds OVP — the output would trip immediately',
   'output.warnOcp':
@@ -357,6 +364,7 @@ const en: Record<MessageKey, string> = {
   'error.outputMismatch': 'The measured voltage still differs from the target after reapplying. Check the output.',
   'error.settingsChanged': 'Settings changed before recovery (previous → current: {detail}).',
   'error.readbackMismatch': 'Could not verify the write (requested → read back: {detail}).',
+  'error.aboveVoMax': 'Not written: above what the input voltage supports ({detail}).',
 }
 
 export const messages: Record<Locale, Record<MessageKey, string>> = { ja, en }

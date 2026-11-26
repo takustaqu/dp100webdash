@@ -47,6 +47,18 @@ function hex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(' ')
 }
 
+/**
+ * Minimum gap between a setpoint write and the next setpoint read.
+ *
+ * Measured on hardware: a BASIC_SET read (0x35) sent within ~20 ms of an
+ * acknowledged write leaves the new values stored and readable, but the live
+ * output never moves to them (2/12 followed with a ~3 ms gap, 8/10 at 20 ms,
+ * 10/10 from 50 ms). Measurement reads (0x30) are unaffected. This is the
+ * "write accepted but output stays put" behaviour once blamed on the
+ * firmware, and it is why re-latching only helped by chance.
+ */
+const READ_AFTER_WRITE_MS = 100
+
 export class TimeoutError extends Error {
   constructor(op: number) {
     super(`Timed out waiting for a response to opcode 0x${op.toString(16)}`)
@@ -78,6 +90,8 @@ export class Dp100 {
   staleFrames = 0
 
   private pending: Pending | null = null
+  /** When the last setpoint write was acknowledged (performance.now()). */
+  private lastSetpointWriteAt = -Infinity
   private chain: Promise<unknown> = Promise.resolve()
 
   constructor(device: HIDDevice) {
@@ -163,8 +177,16 @@ export class Dp100 {
 
   /** Sends one frame and waits for the matching response. */
   private request(op: number, data?: Uint8Array, expectLen?: number, timeoutMs = 1000): Promise<Frame> {
+    const isSetpointRead = op === Op.BasicSet && expectLen === 10
+    const isSetpointWrite = op === Op.BasicSet && expectLen === 1
     const task = async (): Promise<Frame> => {
       if (!this.device.opened) throw new Error('Device is not open')
+      // Waiting inside the queue keeps any other request from slipping in
+      // between and resetting the gap.
+      if (isSetpointRead) {
+        const wait = this.lastSetpointWriteAt + READ_AFTER_WRITE_MS - performance.now()
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
+      }
 
       const response = new Promise<Frame>((resolve, reject) => {
         this.pending = {
@@ -192,7 +214,9 @@ export class Dp100 {
         this.failPending(error as Error)
         throw error
       }
-      return response
+      const answer = await response
+      if (isSetpointWrite) this.lastSetpointWriteAt = performance.now()
+      return answer
     }
 
     const next = this.chain.then(task, task)

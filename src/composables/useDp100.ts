@@ -338,7 +338,7 @@ export function useDp100() {
     }
   }
 
-  async function changeOutput(patch: SettingsPatch, manualRecovery: boolean): Promise<boolean> {
+  async function changeOutput(patch: SettingsPatch, manualRecovery: boolean, verify = true): Promise<boolean> {
     if (!basicSet.value) {
       fail('error.noSettings')
       return false
@@ -351,14 +351,18 @@ export function useDp100() {
       }, () => {
         lastWriteAt.value = Date.now()
         return delay(SETTLE_MS)
-      })
+      }, verify)
+      // Unverified writes never reach `settle`; still give the stale-output
+      // banner its grace period after them.
+      lastWriteAt.value = Date.now()
       return true
     })
     return ok === true
   }
 
-  function applySettings(patch: SettingsPatch): Promise<boolean> {
-    return changeOutput(patch, false)
+  /** `verify: false` skips the follow check, for live slider drags. */
+  function applySettings(patch: SettingsPatch, { verify = true }: { verify?: boolean } = {}): Promise<boolean> {
+    return changeOutput(patch, false, verify)
   }
 
   function reapplyOutput(): Promise<boolean> {
