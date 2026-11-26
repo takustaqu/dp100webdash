@@ -1,181 +1,208 @@
 # ALIENTEK DP100 Web Console
 
-Alientek DP100（ATK-DP100）を **ブラウザから直接** 制御・監視する Web コンソールです。
-WebHID API で USB-HID デバイスに直結するため、バックエンドサーバは不要です。
+**English** | [日本語](README.ja.md)
 
-**公開ページ: <https://takustaqu.github.io/dp100webdash/>**（Chrome / Edge で開いてください）
+A web console that controls and monitors the Alientek DP100 (ATK-DP100) power supply **directly from the browser**.
+It talks to the USB-HID device through the WebHID API, so no backend server is needed.
 
-プロトコル層は [palzhj/pydp100](https://github.com/palzhj/pydp100)・
-[lessu/open_dp100](https://github.com/lessu/open_dp100)・
-[scottbez1/webdp100](https://github.com/scottbez1/webdp100) を参考に TypeScript で独自実装し、
-pydp100 に記録されていた実機キャプチャをテストベクタとして検証しています。
+**Live page: <https://takustaqu.github.io/dp100webdash/>** (open it in Chrome or Edge)
 
-## 必要環境
+The protocol layer is an independent TypeScript implementation informed by
+[palzhj/pydp100](https://github.com/palzhj/pydp100),
+[lessu/open_dp100](https://github.com/lessu/open_dp100) and
+[scottbez1/webdp100](https://github.com/scottbez1/webdp100).
+It is tested against real-device captures recorded in pydp100.
 
-- **Chrome / Edge（デスクトップ版）** — WebHID は Safari / Firefox では利用できません
-- `http://localhost` または HTTPS 経由でのアクセス（WebHID は secure context 必須）
-- Node.js 22.13 以上
-- pnpm 11（`corepack enable` で `package.json` の指定バージョンが使われます）
+## Requirements
 
-## 使い方
+- **Chrome / Edge (desktop)**: WebHID is not available in Safari or Firefox
+- Served from `http://localhost` or over HTTPS (WebHID requires a secure context)
+- Node.js 22.13 or later
+- pnpm 11 (with `corepack enable`, the version pinned in `package.json` is used)
+
+## Getting started
 
 ```bash
 pnpm install
 pnpm dev
 ```
 
-表示された `http://localhost:5173` を Chrome / Edge で開き、
+Open the printed `http://localhost:5173` in Chrome or Edge, then:
 
-1. DP100 を **USB-A ↔ USB-A** ケーブルで PC に接続
-2. 本体を **USBD** モードにする（◀ をダブルタップで USBD / USBH 切替、通常は USBD が既定）
-3. 「接続」→ ブラウザのデバイス選択ダイアログで `ATK-DP100` を選択
+1. Connect the DP100 to the PC with a **USB-A ↔ USB-A** cable
+2. Put the unit in **USBD** mode (double-tap ◀ to switch between USBD and USBH; USBD is the usual default)
+3. Click "Connect" and pick `ATK-DP100` in the browser's device chooser
 
-一度許可したデバイスは次回以降、ページを開くだけで自動的に再接続します。
+Once granted, the device reconnects automatically whenever the page is opened.
 
-Linux では HID デバイスが root 権限になっているため、pydp100 リポジトリの
-`99-atk-dp100.rules` を `/etc/udev/rules.d/` に配置して
-`sudo udevadm control --reload-rules` を実行してください。macOS / Windows では不要です。
+On Linux the HID device is owned by root. Copy `99-atk-dp100.rules` from the pydp100 repository to
+`/etc/udev/rules.d/` and run `sudo udevadm control --reload-rules`. macOS and Windows need no setup.
 
-### その他のコマンド
+### Other commands
 
 ```bash
-pnpm test    # プロトコル層を実機キャプチャで検証
-pnpm build   # 型チェック + 本番ビルド（dist/ は静的ホスティング可）
+pnpm test    # verify the protocol layer against real-device captures
+pnpm build   # type check + production build (dist/ can be hosted as static files)
 ```
 
-## 機能
+## Features
 
-| パネル | 内容 |
+| Panel | What it does |
 | --- | --- |
-| 測定値 | 出力電圧 / 電流 / 電力、入力電圧、本体温度、出力上限、内部 5V |
-| 測定値グラフ | 出力電圧・電流・電力、入力電圧、出力上限、内部5 V、本体温度、温度2を複数選択。V・A・W・℃ごとの縦軸で同時表示。30 秒〜全体 |
-| CSV ログ | 任意間隔での記録と CSV ダウンロード |
-| 出力設定 | 電圧・電流制限・OVP・OCP の設定、出力 ON/OFF |
-| プリセット | 本体内蔵 10 スロットを接続時に自動読み込み。「適用」で設定値が即時反映されます（出力の ON/OFF 状態は維持）。読み出し専用 |
-| 本体設定 | バックライト / ブザー / OPP / OTP の表示。ヘッダーの「設定」内、読み取り専用（下記参照） |
+| Readings | Output voltage / current / power, input voltage, body temperature, output ceiling, internal 5 V |
+| Trend chart | Pick any of output V / A / W, input voltage, output ceiling, internal 5 V, body temperature and temperature 2. Shown together with one axis per unit (V, A, W, ℃). Ranges from 30 s to the whole session |
+| CSV log | Records at a chosen interval and downloads as CSV |
+| Output settings | Voltage, current limit, OVP and OCP (number fields and sliders), output ON/OFF, output current warning, instant-apply mode |
+| Presets | Reads the unit's 10 built-in slots on connect. "Apply" takes effect immediately and keeps the output ON/OFF state. Read-only |
+| Device settings | Shows backlight / buzzer / OPP / OTP, under "Settings" in the header. Read-only (see below) |
 
-### 出力電流警告とWebAppプリセット
+### Instant-apply mode
 
-出力設定で「出力電流警告」を有効にし、しきい値（A）を入力して「適用」を押します。実測電流がしきい値以上の状態で1秒続くと、測定値の電流カードに警告が出ます。しきい値を下回ると解除されます。警告の変更だけを適用した場合、DP100への書き込みは発生しません。
+Turn on "Apply instantly" in the Output settings header to write changes to the unit without pressing "Apply"
+(the choice is saved in localStorage).
 
-プリセットの「WebAppプリセット」タブで名前を付けて保存すると、適用済みの電圧・電流制限・OVP・OCPと電流警告の有効状態・しきい値をこのブラウザに記録します。「適用」で値を呼び出し、出力のON/OFFは維持します。「本体プリセット」の呼び出しでは、ブラウザの電流警告設定を維持します。
+- Sliders write the newest position about every 0.2 s while you drag, then confirm the output followed when you release
+- Number fields write only when committed: Enter, leaving the field, or the arrow keys. Values typed on the way
+  (the "2" on the way to "24", or the "3" on the way to an OVP of "30") are never sent
+- Voltages above what the input supports (voMax) and invalid values are never written
 
-### 表示言語・テーマ
+### Output current warning and WebApp presets
 
-ヘッダーの「設定」から日本語 / English、ライト / ダークを切り替えられます。どちらも既定は「自動」で、
-言語は `navigator.language`、テーマは `prefers-color-scheme` に追従します（OS 側の切り替えに
-リロードなしで反応します）。明示的に選んだ場合は localStorage に保存され、次回以降その設定が
-使われます。
+In Output settings, enable "Output current warning", enter a threshold (A) and press "Apply". When the measured
+current stays at or above the threshold for 1 second, the current card in Readings shows a warning. It clears once
+the current drops below the threshold. Applying only the warning settings does not write anything to the DP100.
 
-翻訳は `src/i18n/messages.ts` の 1 ファイルにまとまっています。日本語のカタログがキーの
-定義元で、英語側は `Record<MessageKey, string>` なので、キーの追加漏れは型エラーになります。
+Saving under a name in the "WebApp presets" tab of Presets stores the applied voltage, current limit, OVP and OCP,
+plus the warning's on/off state and threshold, in this browser. "Apply" recalls the values and keeps the output
+ON/OFF state. Recalling a device preset keeps the browser's current-warning settings.
 
-## 構成
+### Language and theme
+
+"Settings" in the header switches between 日本語 / English and light / dark. Both default to "Auto": the language
+follows `navigator.language` and the theme follows `prefers-color-scheme`, reacting to OS changes without a reload.
+An explicit choice is saved in localStorage and used from then on.
+
+All strings live in one file, `src/i18n/messages.ts`. The Japanese catalogue defines the keys and the English one is
+typed `Record<MessageKey, string>`, so a missing translation is a type error.
+
+## Layout
 
 ```
 src/
 ├── dp100/
 │   ├── crc16.ts      CRC-16/MODBUS
-│   ├── protocol.ts   フレーム生成・解析、各 OpCode のペイロード定義
-│   └── device.ts     WebHID トランスポート（リクエスト直列化・タイムアウト）
+│   ├── protocol.ts   frame encoding/decoding, payload layout per opcode
+│   ├── device.ts     WebHID transport (request serialization, timeouts)
+│   └── output.ts     setpoint writes, readback checks, output-follow check
 ├── composables/
-│   ├── useDp100.ts   接続状態・ポーリング・トレンド用バッファ
-│   ├── useLogger.ts  CSV 記録
-│   └── useTheme.ts   ライト / ダーク（システム追従）
-├── i18n/             日本語 / 英語の文言（システム追従）
-└── components/       Vue コンポーネント
+│   ├── useDp100.ts   connection state, polling, trend buffer
+│   ├── useLogger.ts  CSV recording
+│   └── useTheme.ts   light / dark (follows the system)
+├── i18n/             Japanese / English strings (follows the system)
+└── components/       Vue components
 ```
 
-`src/dp100/` は Vue に依存しないので、他の UI からもそのまま流用できます。
+`src/dp100/` does not depend on Vue, so other UIs can reuse it as is.
 
-## プロトコル要点
+## Protocol notes
 
-64 バイト固定の HID レポート（Report ID なし）を 1 往復単位でやり取りします。
-リトルエンディアン。
+Each exchange is one fixed 64-byte HID report (no report ID) in each direction. Little-endian.
 
 ```
-| 0         | 1      | 2   | 3   | 4 .. 4+len-1 | +0     | +1     |
-| direction | opcode | 予約 | len | data         | crc lo | crc hi |
+| 0         | 1      | 2        | 3   | 4 .. 4+len-1 | +0     | +1     |
+| direction | opcode | reserved | len | data         | crc lo | crc hi |
 ```
 
-- direction: `0xFB` = Host→Device、`0xFA` = Device→Host
-- CRC-16/MODBUS（先頭から data 末尾まで）。受信フレームは CRC 込みで計算すると 0 になる
-- 主な OpCode: `0x10` DEVICE_INFO / `0x30` BASIC_INFO / `0x35` BASIC_SET / `0x40` SYSTEM_INFO
+- direction: `0xFB` = host → device, `0xFA` = device → host
+- CRC-16/MODBUS over everything up to the end of data. A received frame checks out to 0 when the CRC is included
+- Main opcodes: `0x10` DEVICE_INFO / `0x30` BASIC_INFO / `0x35` BASIC_SET / `0x40` SYSTEM_INFO
 
-`BASIC_SET` の先頭バイト（index）は下位 4 bit がプリセット番号、上位がフラグです。
+In `BASIC_SET`, the low 4 bits of the first byte (index) are the preset number and the high bits are flags.
 
-| index | 意味 |
+| index | Meaning |
 | --- | --- |
-| `0x80`（len=1） | 有効なプリセットを読み出す |
-| `0x00`〜`0x09`（len=1） | 指定スロットを読み出す |
-| `0x20 \| n`（len=10） | スロット n を書き換える（有効スロットなら即時反映） |
-| `0xA0 \| n`（len=10） | スロット n を書き換え、有効にする — **実機では機能しません** |
+| `0x80` (len=1) | Read the active preset |
+| `0x00`–`0x09` (len=1) | Read the given slot |
+| `0x20 \| n` (len=10) | Overwrite slot n (takes effect immediately if it is the active slot) |
+| `0xA0 \| n` (len=10) | Overwrite slot n and make it active: **does not work on real hardware** |
 
-**実機で確認した挙動**: 有効化フラグ（`0x80` / `0xA0`）で書き込んでも、動作中の出力には反映されません。
-しかも `0x80` クエリでの読み戻しは書き込んだ値をそのまま返すため、
-「反映されたかどうか」を読み戻しから判定することはできません
-（保存値は 15 V なのに出力は 0 V、という状態になります）。
+**Observed on hardware**: writing with the activation flag (`0x80` / `0xA0`) does not change the running output
+(observed before the read-after-write issue below was found, and not re-tested since). Worse, the `0x80` readback
+returns the written values, so the readback cannot tell whether anything took effect (the stored value says 15 V
+while the output sits at 0 V).
 
-そのため本実装では、プリセットの適用はスロットの値を**有効スロットへ `0x20` で書き込む**
-（＝適用ボタンと同じ経路）だけにしています。これは pydp100 が実機で出力制御に使っている
-唯一の経路です。本体側の選択スロットは変更せず、スロットへの保存機能も提供していません
-（プリセットは読み出し専用）。
+So this implementation applies a preset only by **writing its values to the active slot with `0x20`** (the same
+path as the Apply button), which is the only path pydp100 uses to drive the output on real hardware. It never
+changes which slot is selected on the unit and offers no way to save into slots (presets are read-only).
 
-**未解明の実機挙動（要注意）**: 受理された（応答 1 バイト目 = 1）書き込みが、
-保存値だけ更新して**出力を動かさない**ことがあります。読み戻しは新しい値を返すため、
-書き込みが成功したようにしか見えません。設定電圧を 5 V → 15 V と変えた場合でも発生します。
+**Reading right after a write (important)**: if BASIC_SET is read (`0x35`) within about 20 ms of the ACK for a
+`0x20` write, the unit stores the values and the readback returns them, but **the output does not move to them**.
+Measured on hardware (no load):
 
-同じ値をもう一度書いても復帰しません。1 mV ずらしてから元の値を書き直すと必ず復帰します。
-原因は特定できていないため、`applySettings()` では書き込み後に実測電圧が設定値へ追従したかを
-確認し、追従していない場合のみこの「1 mV ずらして戻す」再ラッチを自動で行います
-（定電流動作中と、入力電圧が足りず設定値に届かない場合は正常なので除外）。
+| Gap between write and readback | Output followed |
+| --- | --- |
+| ~3 ms | 2 / 12 |
+| 20 ms | 8 / 10 |
+| 50 ms or more | 10 / 10 |
+| No readback, or BASIC_INFO (`0x30`) only | 16 / 16 |
 
-また、BASIC_SET への書き込みに対する応答の 1 バイト目は受理/拒否を示します。
-これを無視すると拒否された書き込みが「何も起きない」ように見えるため、UI にエラーとして表示します。
+The transport in `device.ts` therefore sends a BASIC_SET read **at least 100 ms** after the previous write. It waits
+inside the request queue, so every path, polling included, respects the gap. The behaviour once described as
+"an accepted write sometimes leaves the output where it was; stepping 1 mV away and back recovers it" was caused
+by this read timing.
 
-### 通信の信頼性
+Other behaviour seen on hardware:
 
-- 要求は直列化され、1 往復ずつ処理されます（DP100 は 1 要求 = 1 応答）
-- 応答はオペコードに加えて**期待ペイロード長**でも照合します。BASIC_SET は読み出し応答
-  （len=10）と書き込み ACK（len=1）が同じオペコード 0x35 のため、タイムアウトした要求の
-  遅延応答が次の要求に誤って割り当てられるのを防ぐ必要があります。不一致のフレームは
-  stale として破棄されます
-- CRC 不一致 / タイムアウト / stale 破棄の累計は、接続中にヘッダー左上のステータスドットへ
-  マウスオンすると確認できます（CRC / TO / ST）
+- **Truncation to 10 units**: setpoints are stored truncated to 10 units (9539 mV → 9530 mV). Readback checks
+  allow for this, and the form sends voltage and OVP rounded to 10 mV
+- **Slow downward steps**: with no load, the output takes up to about 500 ms to come down. `applySettings()`
+  checks whether the output followed every 250 ms, up to 4 times, and only then re-latches by stepping 1 mV away
+  and back (constant-current operation and an input too low to reach the setpoint are normal and excluded)
+- **Output ceiling (voMax)**: the output cannot exceed the voMax set by the input voltage, so higher voltages are
+  not written
 
-### デバッグ
+The first byte of the response to a BASIC_SET write signals accept/reject. Ignoring it makes a rejected write look
+like "nothing happened", so the UI reports it as an error.
 
-ブラウザのコンソールで `localStorage.dp100Debug = '1'` を設定してリロードすると、
-送受信フレームがすべて 16 進でコンソールに出力されます。
+### Link reliability
 
-### 既知の未確定事項
+- Requests are serialized and handled one exchange at a time (the DP100 answers each request once)
+- BASIC_SET reads are sent at least 100 ms after the previous write (see above)
+- Responses are matched on the **expected payload length** as well as the opcode. A BASIC_SET read response
+  (len=10) and a write ACK (len=1) share opcode 0x35, so a late reply to a timed-out request must not be handed to
+  the next request. Mismatched frames are dropped as stale
+- While connected, hover the status dot at the top left of the header to see the running totals of CRC errors,
+  timeouts and stale drops (CRC / TO / ST)
 
-- **SYSTEM_INFO のレイアウト**: pydp100 / open_dp100 は 6 バイトのパック構造
-  （blk\@0, opp\@1, opt\@3, vol\@5）として解釈していますが、実機キャプチャの payload 長は 8 バイトで、
-  この解釈では OPP が 665.6 W という不可能な値になります。
-  `{u8 blk; u16 opp; u16 opt; u8 vol;}` の自然アライメント（offset 0/2/4/6, size 8）として読むと
-  OPP = 105.0 W となり DP100 の定格最大電力と一致するため、本実装ではそちらを採用しています。
-  UI に RAW バイト列を表示しているので、実機で照合してください。
-- **SYSTEM_SET (0x45)**: ペイロード構造がどの参照実装でも実機検証されておらず、
-  SYSTEM_INFO と同じ構造という推測で実装したところ実機で書き込めませんでした。
-  本実装では書き込み経路ごと削除し、本体設定は読み取り専用にしています。
-- **out_mode / work_st の列挙値**: 未解明のため、UI では生の数値も併記しています。
+### Debugging
 
-## ライセンス / 謝辞
+Set `localStorage.dp100Debug = '1'` in the browser console and reload: every frame sent and received is logged
+to the console in hex.
 
-本プロジェクトのコードは [MIT ライセンス](LICENSE) です。
+### Open questions
 
-プロトコルの理解にあたっては次のプロジェクトを参照しました。いずれも**コードは流用しておらず**、
-フレーム構造・オペコード・フィールドオフセットといったプロトコル上の事実情報のみを利用して
-本実装を独自に書き起こしています。
+- **SYSTEM_INFO layout**: pydp100 and open_dp100 read it as a packed 6-byte struct (blk\@0, opp\@1, opt\@3,
+  vol\@5). The real-device capture has an 8-byte payload, and that reading gives an impossible OPP of 665.6 W.
+  Read as `{u8 blk; u16 opp; u16 opt; u8 vol;}` with natural alignment (offsets 0/2/4/6, size 8), OPP comes out at
+  105.0 W, which matches the DP100's rated maximum, so this implementation uses that layout. The UI shows the raw
+  bytes so you can check against your unit.
+- **SYSTEM_SET (0x45)**: no reference implementation has verified its payload on hardware. An implementation that
+  assumed the SYSTEM_INFO layout failed to write on the real unit, so the write path was removed and device settings
+  are read-only.
+- **out_mode / work_st values**: their meanings are unknown, so the UI shows the raw numbers alongside.
 
-- [lessu/open_dp100](https://github.com/lessu/open_dp100) — プロトコル解析ドキュメント（ライセンス表記なし）
-- [palzhj/pydp100](https://github.com/palzhj/pydp100) — Python 実装（ライセンス表記なし）
-- [scottbez1/webdp100](https://github.com/scottbez1/webdp100) — WebHID 実装（README にて Apache-2.0 宣言）
+## License and acknowledgements
 
-`test/protocol.test.ts` のテストベクタには、pydp100 のソースコメントに記録されていた
-実機キャプチャ（DP100 が送出したバイト列）を利用しています。これは機器の出力データであり
-創作的表現ではないため、著作権保護の対象にはならないと判断しています。
+The code in this project is under the [MIT License](LICENSE).
 
-Linux 用の udev ルールは同梱していません。pydp100 リポジトリの `99-atk-dp100.rules` を
-参照してください。
+The following projects helped in understanding the protocol. **No code was copied from them**: only factual protocol
+information (frame structure, opcodes, field offsets) was used, and this implementation was written independently.
+
+- [lessu/open_dp100](https://github.com/lessu/open_dp100): protocol analysis documents (no license stated)
+- [palzhj/pydp100](https://github.com/palzhj/pydp100): Python implementation (no license stated)
+- [scottbez1/webdp100](https://github.com/scottbez1/webdp100): WebHID implementation (Apache-2.0 per its README)
+
+The test vectors in `test/protocol.test.ts` use real-device captures (bytes sent by a DP100) recorded in pydp100's
+source comments.
+
+No udev rule for Linux is bundled; see `99-atk-dp100.rules` in the pydp100 repository.
