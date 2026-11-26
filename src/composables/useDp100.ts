@@ -60,6 +60,8 @@ const presetsLoading = ref(false)
 const pollIntervalMs = ref(200)
 /** Timestamp of the last setpoint write, used to let readings settle. */
 const lastWriteAt = ref(0)
+/** Timestamp of the last preset recall, so the form can drop unapplied edits. */
+const lastPresetRecallAt = ref(0)
 const trace = shallowRef<Sample[]>([])
 const crcErrors = ref(0)
 const timeouts = ref(0)
@@ -134,16 +136,32 @@ function pushSample(info: BasicInfo): void {
   for (const listener of listeners) listener(sample)
 }
 
+function resetSession(): void {
+  deviceInfo.value = null
+  basicInfo.value = null
+  basicSet.value = null
+  systemInfo.value = null
+  presets.value = emptyPresets()
+  crcErrors.value = 0
+  timeouts.value = 0
+  staleFrames.value = 0
+  lastWriteAt.value = 0
+}
+
 async function poll(): Promise<void> {
   const device = dp100.value
   if (!device || !device.opened) return
 
   try {
-    basicInfo.value = await device.getBasicInfo()
-    pushSample(basicInfo.value)
+    const info = await device.getBasicInfo()
+    if (dp100.value !== device) return
+    basicInfo.value = info
+    pushSample(info)
 
     if (pollCounter % SETPOINT_POLL_DIVIDER === 0) {
-      basicSet.value = await device.getBasicSet()
+      const set = await device.getBasicSet()
+      if (dp100.value !== device) return
+      basicSet.value = set
     }
     pollCounter++
     if (pollErrorShown) {
@@ -151,12 +169,16 @@ async function poll(): Promise<void> {
       pollErrorShown = false
     }
   } catch (err) {
+    // Ignore errors caused by an intentional or physical disconnect.
+    if (dp100.value !== device) return
     setError(err)
     pollErrorShown = true
   } finally {
-    crcErrors.value = device.crcErrors
-    timeouts.value = device.timeouts
-    staleFrames.value = device.staleFrames
+    if (dp100.value === device) {
+      crcErrors.value = device.crcErrors
+      timeouts.value = device.timeouts
+      staleFrames.value = device.staleFrames
+    }
   }
 }
 
@@ -199,8 +221,7 @@ async function attach(device: Dp100): Promise<void> {
   await device.open()
   dp100.value = device
   connected.value = true
-  pollCounter = 0
-  presets.value = emptyPresets()
+  resetSession()
 
   try {
     deviceInfo.value = await device.getDeviceInfo()
@@ -212,9 +233,12 @@ async function attach(device: Dp100): Promise<void> {
     stopPolling()
     connected.value = false
     dp100.value = null
+    resetSession()
     await device.close().catch(() => undefined)
     throw err
   }
+  // Skip the setpoint read on the very first poll tick since we just fetched it.
+  pollCounter = 1
   startPolling()
 
   // Non-fatal: connecting should succeed even if the preset sweep does not.
@@ -229,7 +253,7 @@ function hookDisconnect(): void {
       stopPolling()
       connected.value = false
       dp100.value = null
-      presets.value = emptyPresets()
+      resetSession()
       fail('error.disconnected')
     }
   })
@@ -279,7 +303,7 @@ export function useDp100() {
     connected.value = false
     const device = dp100.value
     dp100.value = null
-    presets.value = emptyPresets()
+    resetSession()
     if (device) {
       try {
         await device.close()
@@ -316,23 +340,20 @@ export function useDp100() {
    * readback, so the write always lands on whichever slot the device reports
    * as active.
    */
-  async function writeSettings(patch: Partial<BasicSet>): Promise<boolean> {
+  async function writeSettingsWith(device: Dp100, patch: Partial<BasicSet>): Promise<boolean> {
     const current = basicSet.value
-    if (!current) {
-      fail('error.noSettings')
-      return false
-    }
+    if (!current) return false
     const next: BasicSet = { ...current, ...patch }
-    const ok = await withDevice(async (device) => {
-      const accepted = await device.setBasicSet(next)
-      basicSet.value = await device.getBasicSet()
-      lastWriteAt.value = Date.now()
-      return accepted
-    })
-    // The device answers every write with an accept/reject byte. Silently
-    // dropping a rejection is what made a failed apply look like a no-op.
-    if (ok === false) fail('error.writeRejected')
-    return ok === true
+    const accepted = await device.setBasicSet(next)
+    basicSet.value = await device.getBasicSet()
+    lastWriteAt.value = Date.now()
+    return accepted
+  }
+
+  /** Forces the device to re-latch `target` (mV) onto the output. */
+  async function relatchOutputWith(device: Dp100, target: number): Promise<boolean> {
+    await writeSettingsWith(device, { voSet: target > 0 ? target - 1 : 1 })
+    return writeSettingsWith(device, { voSet: target })
   }
 
   /**
@@ -343,24 +364,32 @@ export function useDp100() {
    * value while the output stays put, so the write looks successful. Stepping
    * 1 mV away and straight back re-latches it. This runs only when the output
    * is measurably not tracking, so the normal path stays a single write.
+   *
+   * Held inside a single `withDevice` call so `busy` stays true across the
+   * settle window and concurrent writes cannot interleave with re-latching.
    */
   async function applySettings(patch: Partial<BasicSet>): Promise<boolean> {
-    if (!(await writeSettings(patch))) return false
+    if (!basicSet.value) {
+      fail('error.noSettings')
+      return false
+    }
+    const ok = await withDevice(async (device) => {
+      if (!(await writeSettingsWith(device, patch))) return false
 
-    const set = basicSet.value
-    if (!set || set.state !== 1) return true
+      const set = basicSet.value
+      if (!set || set.state !== 1) return true
 
-    await delay(SETTLE_MS)
-    const info = await withDevice((device) => device.getBasicInfo())
-    if (!info || outputTracking(set, info)) return true
+      await delay(SETTLE_MS)
+      if (dp100.value !== device) return false
+      const info = await device.getBasicInfo()
+      if (outputTracking(set, info)) return true
 
-    return relatchOutput(set.voSet)
-  }
-
-  /** Forces the device to re-latch `target` (mV) onto the output. */
-  async function relatchOutput(target: number): Promise<boolean> {
-    await writeSettings({ voSet: target > 0 ? target - 1 : 1 })
-    return writeSettings({ voSet: target })
+      return relatchOutputWith(device, set.voSet)
+    })
+    // The device answers every write with an accept/reject byte. Silently
+    // dropping a rejection is what made a failed apply look like a no-op.
+    if (ok === false) fail('error.writeRejected')
+    return ok === true
   }
 
   /** Manual recovery for the 出力へ再適用 button. */
@@ -370,7 +399,9 @@ export function useDp100() {
       fail('error.noSettings')
       return false
     }
-    return relatchOutput(current.voSet)
+    const ok = await withDevice((device) => relatchOutputWith(device, current.voSet))
+    if (ok === false) fail('error.writeRejected')
+    return ok === true
   }
 
   async function setOutput(on: boolean): Promise<boolean> {
@@ -398,12 +429,14 @@ export function useDp100() {
     const preset = presets.value[index]
     if (!preset) return false
 
-    return applySettings({
+    const ok = await applySettings({
       voSet: preset.voSet,
       ioSet: preset.ioSet,
       ovpSet: preset.ovpSet,
       ocpSet: preset.ocpSet,
     })
+    if (ok) lastPresetRecallAt.value = Date.now()
+    return ok
   }
 
   async function refreshSystemInfo(): Promise<void> {
@@ -441,6 +474,7 @@ export function useDp100() {
     latest: computed<Sample | null>(() => trace.value[trace.value.length - 1] ?? null),
     /** Output is on but not following the setpoint — see {@link applySettings}. */
     outputStale: computed(() => {
+      if (!connected.value) return false
       const set = basicSet.value
       const info = basicInfo.value
       if (!set || !info) return false
@@ -448,6 +482,7 @@ export function useDp100() {
       if (Date.now() - lastWriteAt.value < 1500) return false
       return !outputTracking(set, info)
     }),
+    lastPresetRecallAt,
     connect,
     disconnect,
     reconnectGranted,

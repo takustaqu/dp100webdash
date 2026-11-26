@@ -10,6 +10,7 @@ import {
   DP100_VENDOR_ID,
   Op,
   REPORT_ID,
+  REPORT_LENGTH,
   SetFlag,
   decodeFrame,
   encodeBasicSet,
@@ -121,7 +122,8 @@ export class Dp100 {
   private handleInputReport = (event: HIDInputReportEvent): void => {
     if (DEBUG) {
       const raw = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength)
-      console.debug('DP100 rx', hex(raw.subarray(0, 4 + raw[3] + 2)))
+      const len = raw.length >= 4 ? Math.min(raw.length, 4 + raw[3] + 2) : raw.length
+      console.debug('DP100 rx', hex(raw.subarray(0, len)))
     }
     let frame: Frame | null
     try {
@@ -179,8 +181,13 @@ export class Dp100 {
 
       try {
         const frame = encodeFrame(op, data)
+        if (frame.length > REPORT_LENGTH) {
+          throw new RangeError(`Encoded frame exceeds ${REPORT_LENGTH}-byte HID report`)
+        }
+        const report = new Uint8Array(REPORT_LENGTH)
+        report.set(frame)
         if (DEBUG) console.debug('DP100 tx', hex(frame))
-        await this.device.sendReport(REPORT_ID, frame)
+        await this.device.sendReport(REPORT_ID, report)
       } catch (error) {
         this.failPending(error as Error)
         throw error

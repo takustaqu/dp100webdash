@@ -2,7 +2,7 @@
  * CSV recorder. Subscribes to the DP100 sample stream and thins it down to
  * the configured interval so long runs stay manageable.
  */
-import { computed, ref, shallowRef, triggerRef } from 'vue'
+import { computed, ref, shallowRef, triggerRef, watch } from 'vue'
 import { useDp100 } from './useDp100'
 
 export interface LogRow {
@@ -25,16 +25,24 @@ const rows = shallowRef<LogRow[]>([])
 const truncated = ref(false)
 
 let unsubscribe: (() => void) | null = null
+let disconnectWatchHooked = false
 let startedAt = 0
 let lastRecordedAt = 0
 
 export function useLogger() {
-  const { basicSet, onSample } = useDp100()
+  const { connected, basicSet, pollIntervalMs, onSample } = useDp100()
 
   function stop(): void {
     recording.value = false
     unsubscribe?.()
     unsubscribe = null
+  }
+
+  if (!disconnectWatchHooked) {
+    disconnectWatchHooked = true
+    watch(connected, (isConnected) => {
+      if (!isConnected && recording.value) stop()
+    })
   }
 
   function start(): void {
@@ -46,7 +54,12 @@ export function useLogger() {
     recording.value = true
 
     unsubscribe = onSample((sample) => {
-      if (sample.t - lastRecordedAt < intervalMs.value) return
+      // Allow a small tolerance for timer jitter so matching poll and log
+      // intervals do not alternate between skipping and recording.
+      const tolerance = Math.min(20, intervalMs.value * 0.1)
+      if (intervalMs.value > pollIntervalMs.value && sample.t - lastRecordedAt < intervalMs.value - tolerance) {
+        return
+      }
       if (rows.value.length >= MAX_ROWS) {
         truncated.value = true
         stop()
@@ -104,7 +117,7 @@ export function useLogger() {
     link.href = url
     link.download = `dp100-log-${stamp}.csv`
     link.click()
-    URL.revokeObjectURL(url)
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   return {

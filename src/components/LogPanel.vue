@@ -23,7 +23,7 @@ const duration = computed(() => {
     <template #actions>
       <button :disabled="rowCount === 0 || recording" @click="clear">{{ t('log.clear') }}</button>
       <button :disabled="rowCount === 0" @click="download">{{ t('log.save') }}</button>
-      <button :class="recording ? 'danger' : 'primary'" :disabled="!connected" @click="toggle">
+      <button :class="recording ? 'danger' : 'primary'" :disabled="!connected && !recording" @click="toggle">
         {{ recording ? t('log.stop') : t('log.start') }}
       </button>
     </template>

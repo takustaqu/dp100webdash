@@ -55,7 +55,17 @@ function visibleSamples(): Sample[] {
   if (windowMs.value === 0 || all.length === 0) return all
   const cutoff = Date.now() - windowMs.value
   const start = all.findIndex((s) => s.t >= cutoff)
-  return start <= 0 ? all : all.slice(start)
+  if (start === -1) return []
+  return start === 0 ? all : all.slice(start)
+}
+
+function maxOf(samples: Sample[], pick: (s: Sample) => number): number {
+  let max = 0
+  for (let i = 0; i < samples.length; i++) {
+    const v = pick(samples[i])
+    if (v > max) max = v
+  }
+  return max
 }
 
 function draw(): void {
@@ -101,8 +111,8 @@ function draw(): void {
   const span = Math.max(tMax - tMin, 1)
 
   const secondary = right.value
-  const leftAxis = niceMax(Math.max(...samples.map((s) => s.v), 0), 1)
-  const rightAxis = niceMax(Math.max(...samples.map(secondary.pick), 0), rightKey.value === 'i' ? 0.1 : 1)
+  const leftAxis = niceMax(maxOf(samples, (s) => s.v), 1)
+  const rightAxis = niceMax(maxOf(samples, secondary.pick), rightKey.value === 'i' ? 0.1 : 1)
 
   const x = (t: number) => padLeft + ((t - tMin) / span) * plotW
   const yLeft = (v: number) => padTop + plotH - (v / leftAxis.max) * plotH

@@ -161,12 +161,15 @@ export function decodeFrame(report: DataView): Frame | null {
   }
 }
 
-function view(data: Uint8Array): DataView {
+function view(data: Uint8Array, minLength: number, name: string): DataView {
+  if (data.byteLength < minLength) {
+    throw new RangeError(`${name} payload too short: expected >= ${minLength} bytes, got ${data.byteLength}`)
+  }
   return new DataView(data.buffer, data.byteOffset, data.byteLength)
 }
 
 export function parseDeviceInfo(data: Uint8Array): DeviceInfo {
-  const dv = view(data)
+  const dv = view(data, 40, 'DeviceInfo')
   const nameBytes = data.subarray(0, 16)
   const nul = nameBytes.indexOf(0)
   return {
@@ -184,7 +187,7 @@ export function parseDeviceInfo(data: Uint8Array): DeviceInfo {
 }
 
 export function parseBasicInfo(data: Uint8Array): BasicInfo {
-  const dv = view(data)
+  const dv = view(data, 16, 'BasicInfo')
   return {
     vin: dv.getUint16(0, true),
     vout: dv.getUint16(2, true),
@@ -199,7 +202,7 @@ export function parseBasicInfo(data: Uint8Array): BasicInfo {
 }
 
 export function parseBasicSet(data: Uint8Array): BasicSet {
-  const dv = view(data)
+  const dv = view(data, 10, 'BasicSet')
   return {
     index: dv.getUint8(0) & 0x0f,
     state: dv.getUint8(1),
@@ -212,7 +215,7 @@ export function parseBasicSet(data: Uint8Array): BasicSet {
 
 export function encodeBasicSet(set: BasicSet, flags: number): Uint8Array {
   const data = new Uint8Array(10)
-  const dv = view(data)
+  const dv = view(data, 10, 'BasicSet')
   dv.setUint8(0, (set.index & 0x0f) | flags)
   dv.setUint8(1, set.state ? 1 : 0)
   dv.setUint16(2, set.voSet, true)
@@ -235,7 +238,7 @@ export function encodeBasicSet(set: BasicSet, flags: number): Uint8Array {
  * Falls back to the packed layout if a device ever reports only 6 bytes.
  */
 export function parseSystemInfo(data: Uint8Array): SystemInfo {
-  const dv = view(data)
+  const dv = view(data, 6, 'SystemInfo')
   const aligned = data.length >= 8
   return {
     backlight: dv.getUint8(0),

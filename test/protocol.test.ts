@@ -124,5 +124,29 @@ try {
 }
 check('corrupted frame throws', threw, true)
 
+console.log('\nEdge cases')
+check('short report returns null', decodeFrame(hex('fa3000')), null)
+check('host->device report returns null', decodeFrame(hex('fb300000310f')), null)
+
+// Packed 6-byte SYSTEM_INFO fallback: blk=80, opp=1050 (0x041a), opt=514 (0x0202), vol=1
+const packedSys = parseSystemInfo(new Uint8Array([0x50, 0x1a, 0x04, 0x02, 0x02, 0x01]))
+check('packed systemInfo.backlight', packedSys.backlight, 80)
+check('packed systemInfo.opp', packedSys.opp, 1050)
+check('packed systemInfo.opt', packedSys.opt, 514)
+check('packed systemInfo.volume', packedSys.volume, 1)
+
+// Negative temp2 (signed int16 at offset 10): -5.0 degC = -50 = 0xffce
+const negTempPayload = new Uint8Array(16)
+new DataView(negTempPayload.buffer).setInt16(10, -50, true)
+check('negative temp2 (0.1C)', parseBasicInfo(negTempPayload).temp2, -50)
+
+let shortPayloadThrew = false
+try {
+  parseSystemInfo(new Uint8Array(5))
+} catch (err) {
+  shortPayloadThrew = err instanceof RangeError
+}
+check('short SystemInfo throws RangeError', shortPayloadThrew, true)
+
 console.log(failures === 0 ? '\nAll checks passed.' : `\n${failures} check(s) failed.`)
 process.exit(failures === 0 ? 0 : 1)

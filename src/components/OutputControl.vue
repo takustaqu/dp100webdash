@@ -12,6 +12,7 @@ const {
   basicSet,
   outputOn,
   outputStale,
+  lastPresetRecallAt,
   applySettings,
   reapplyOutput,
   setOutput,
@@ -36,6 +37,15 @@ watch(
   },
   { immediate: true },
 )
+
+// Recalling a preset replaces the live setpoints, so drop any unapplied edits.
+watch(lastPresetRecallAt, () => {
+  if (lastPresetRecallAt.value > 0) revert()
+})
+
+watch(connected, (isConnected) => {
+  if (!isConnected) edited.value = false
+})
 
 /** Highest output the present input voltage can support. */
 const voMax = computed(() => {
@@ -93,27 +103,24 @@ const focused = ref<HelpKey | null>(null)
 const activeHelp = computed(() => focused.value ?? hovered.value)
 const arrowLeft = ref(0)
 const balloonTop = ref(0)
+const fieldEls: Partial<Record<HelpKey, HTMLElement>> = {}
+
+function setFieldRef(key: HelpKey, el: unknown): void {
+  if (el instanceof HTMLElement) fieldEls[key] = el
+  else delete fieldEls[key]
+}
 
 /**
- * Anchors the balloon under the field the user is on. The vertical offset
- * matters once the grid wraps to two rows on narrow layouts.
+ * Anchors the balloon under whichever field is currently active. Keying off
+ * `activeHelp` keeps the arrow aligned even when hovering away while another
+ * field remains focused.
  */
-function aimAt(event: Event): void {
-  const field = event.currentTarget as HTMLElement | null
+watch(activeHelp, (key) => {
+  const field = key ? fieldEls[key] : undefined
   if (!field) return
   arrowLeft.value = field.offsetLeft + field.offsetWidth / 2
   balloonTop.value = field.offsetTop + field.offsetHeight + 9
-}
-
-function enter(key: HelpKey, event: Event): void {
-  hovered.value = key
-  aimAt(event)
-}
-
-function focus(key: HelpKey, event: Event): void {
-  focused.value = key
-  aimAt(event)
-}
+})
 </script>
 
 <template>
@@ -130,9 +137,10 @@ function focus(key: HelpKey, event: Event): void {
     <div class="fields">
       <div class="grid">
         <label
-          @mouseenter="enter('voltage', $event)"
+          :ref="(el) => setFieldRef('voltage', el)"
+          @mouseenter="hovered = 'voltage'"
           @mouseleave="hovered = null"
-          @focusin="focus('voltage', $event)"
+          @focusin="focused = 'voltage'"
           @focusout="focused = null"
         >
           <span>{{ t('output.voltage') }} <small>V</small></span>
@@ -148,9 +156,10 @@ function focus(key: HelpKey, event: Event): void {
           />
         </label>
         <label
-          @mouseenter="enter('current', $event)"
+          :ref="(el) => setFieldRef('current', el)"
+          @mouseenter="hovered = 'current'"
           @mouseleave="hovered = null"
-          @focusin="focus('current', $event)"
+          @focusin="focused = 'current'"
           @focusout="focused = null"
         >
           <span>{{ t('output.current') }} <small>A</small></span>
@@ -166,9 +175,10 @@ function focus(key: HelpKey, event: Event): void {
           />
         </label>
         <label
-          @mouseenter="enter('ovp', $event)"
+          :ref="(el) => setFieldRef('ovp', el)"
+          @mouseenter="hovered = 'ovp'"
           @mouseleave="hovered = null"
-          @focusin="focus('ovp', $event)"
+          @focusin="focused = 'ovp'"
           @focusout="focused = null"
         >
           <span>{{ t('output.ovp') }} <small>V</small></span>
@@ -184,9 +194,10 @@ function focus(key: HelpKey, event: Event): void {
           />
         </label>
         <label
-          @mouseenter="enter('ocp', $event)"
+          :ref="(el) => setFieldRef('ocp', el)"
+          @mouseenter="hovered = 'ocp'"
           @mouseleave="hovered = null"
-          @focusin="focus('ocp', $event)"
+          @focusin="focused = 'ocp'"
           @focusout="focused = null"
         >
           <span>{{ t('output.ocp') }} <small>A</small></span>

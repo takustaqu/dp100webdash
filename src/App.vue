@@ -47,7 +47,7 @@ function dismissHint(): void {
   <ConnectionBar />
 
   <main>
-    <p v-if="error" class="banner error">{{ error }}</p>
+    <p v-if="error" class="banner error" role="alert">{{ error }}</p>
     <p v-if="!supported" class="banner">{{ t('app.unsupported') }}</p>
     <div v-else-if="!connected && !hintDismissed" class="banner hint">
       <p>{{ t('app.connectHint') }}</p>
