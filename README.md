@@ -14,13 +14,14 @@ pydp100 に記録されていた実機キャプチャをテストベクタとし
 
 - **Chrome / Edge（デスクトップ版）** — WebHID は Safari / Firefox では利用できません
 - `http://localhost` または HTTPS 経由でのアクセス（WebHID は secure context 必須）
-- Node.js 20 以上
+- Node.js 22.13 以上
+- pnpm 11（`corepack enable` で `package.json` の指定バージョンが使われます）
 
 ## 使い方
 
 ```bash
-npm install
-npm run dev
+pnpm install
+pnpm dev
 ```
 
 表示された `http://localhost:5173` を Chrome / Edge で開き、
@@ -38,8 +39,8 @@ Linux では HID デバイスが root 権限になっているため、pydp100 �
 ### その他のコマンド
 
 ```bash
-npm test        # プロトコル層を実機キャプチャで検証
-npm run build   # 型チェック + 本番ビルド（dist/ は静的ホスティング可）
+pnpm test    # プロトコル層を実機キャプチャで検証
+pnpm build   # 型チェック + 本番ビルド（dist/ は静的ホスティング可）
 ```
 
 ## 機能

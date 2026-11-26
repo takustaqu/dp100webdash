@@ -2,6 +2,7 @@
   "name": "dp100-web",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "pnpm@11.1.3",
   "type": "module",
   "description": "Web console for the Alientek DP100 digital power supply (WebHID)",
   "license": "MIT",
